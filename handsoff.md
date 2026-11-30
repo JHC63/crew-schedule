@@ -339,3 +339,32 @@ baseline 留檔：`test/results-baseline.txt`、`%TEMP%\opencode\run-api-baselin
 
 **剩餘（不變）**：人工補 `tools/timetable-overrides.json`（18 筆）→ 重跑建置 → push Pages 上線；
 本次改動也需 push `docs/` 上 Pages 才會生效（GitHub Pages source = `main` + `/docs`）。
+
+---
+
+## 9. 2026/11/30：查詢結果圖表（2 筆以上，前端 only）
+
+**範圍**：只改 `docs/app.js`、`docs/styles.css`、`test/build-preview.ps1`。GAS／10 個 action／CORS 模式／affected 頁全部沒動。
+
+**行為**：
+- 查詢（班表頁籤）2 筆以上（2+ 姓名或 2+ 車次）→ 預設圖表；單筆維持清單、無切換控制項。
+- 姓名查詢控制項 `[圖表][清單]`；車次查詢 `[接力鏈][時間帶][清單]`（預設接力鏈）。切換只重繪不重查。
+- 姓名圖表：每人一列（左列姓名＋群組），綠=值乘、藍=報到、黃=中場、灰=後整、紫=跨夜；放假整列淡藍、無班表灰色、查無也保留一列。點整列 = `open-staff-day`。
+- 車次接力鏈：每列一個實際車號（站名節點＋車長線段＋時間），依 matched startMs 排序；交接站相同且時間相接→實線「交接 · 站名」、空檔→虛線「空檔 N 分」、重疊→紅線「重疊 N 分」、交接站不一致→⚠。只畫值乘段（卡片下方註明），點段 = `open-staff-day`。
+- 車次時間帶：每列一個車次（badge＋方向，沿用 `trainDirection`；多腿不同向→多方向），bar=值乘段、bar 內放車長（寬度夠才顯示）、交接點垂直刻線、空檔虛線、同車次重疊分層紅框不遮蓋、點 bar = `open-staff-day`。
+- 多天查詢：圖表上方日期 chips 一次看一天（`search.chartDate`）；清單仍顯示全部天數。
+- 時間軸：營運日 00:00（`+08:00`）起算分鐘數，跨夜 >1440 刻度標 `+1`；union 範圍 ±30 分 padding、最小 4 小時窗口；今天有「現在」垂直線。
+- **多筆姓名查詢一律用 `mode:'detail'` 抓資料**（圖表需要完整 segments），但 `snap.mode` 保留使用者選擇；清單渲染時若 `snap.mode==='simple'` 由前端 `staffSimpleView()` 過濾成只剩 `kind==='train'`（維持精簡行為）。**注意：`snap.mode` 是查詢當下的快照**——先查詢再切精簡不會回溯過濾，與單筆行為一致。
+- 查無的車次／車長：圖表列出「查無」列或「未命中車次」note，不靜默消失。
+
+**state 新增**：`search.view`（'chart'|'list'）、`search.chartDate`、`search.trainView`（'chain'|'time'）。
+**action 新增**：`set-search-view`、`set-train-view`、`set-chart-date`（只 `renderSearchResults()`）。
+**重構**：`staffResultsHTML`/`trainResultsHTML` 拆成外層 wrapper ＋ `*BodyHTML`（multi 時 wrapper 統一放 toggle，圖表／清單內容分支）——**教訓：toggle 若只放在圖表分支，切到清單後就回不去了**（首次實作踩過，UI test 抓到）。
+
+**測試**：`test/build-preview.ps1` UI self-test 68 → **149 項**（新增單筆無切換、多人預設圖表、放假/查無/無班表列、切換往返、精簡模式、日期 chips、接力鏈交接/空檔、時間帶方向/刻線、跨夜 +1、data-action 屬性、A/B 後綴（270A+270 同查不重複不硬接）、同名不同群組、空資料（姓名/車次全查無）、跨夜負時間（前一天 bar、軸標 -1）等；重疊/無縫交接/交接站不一致/同名不同群組/負時間用**測試內注入假 fetch 回應**覆蓋，不動 `test/data.js`）。既有 2 個斷言因「多筆預設圖表」強化（先驗圖表再切清單驗原內容），無削弱。
+另加：每個圖表情境後 `noOverflow()` 檢查 `documentElement.scrollWidth`（500×900）；結尾斷言 `__ERRORS__` 為空（無 console 錯誤）；unhandledrejection 立即寫入 `document.title`（含 stack 前 4 行）——**async self-test 中途拋錯時 title 不會停在預設值**，診斷必備。
+（2026/11/30 驗收：grep title 找「ERRORS:」會誤中嵌入腳本源碼字串，要比對 `<title>` 標籤內容。）
+
+**結果（2026/11/30 驗收重跑）**：`node test\run.js` 48 題（與 baseline 差異僅既有的「（LIFF）」文案 27 行）、`run-api.js` 24/24、UI **149/149**、`run-affected.js` 126/126、`run-affected-page.js` 64/64；不帶 `#test` 的真實頁面流程無 console 錯誤（diag：vw=500 shell=485 body=485）。
+
+**已知限制／未做**：人×日矩陣（第二階段）；圖表刻度步進僅 30/60/120/180 分四檔；時間帶空檔虛線無「N 分」標籤（接力鏈才有）；同名不同群組已用假回應測過（實際 Staff 資料無同名案例，加資料會動到 LINE 診斷回覆 baseline）。

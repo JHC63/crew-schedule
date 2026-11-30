@@ -70,7 +70,10 @@
       station: '',
       loading: false,
       error: '',
-      result: null
+      result: null,
+      view: 'list', // 查詢結果顯示方式：'chart'（圖表）| 'list'（清單）；2 筆以上預設 chart
+      chartDate: '', // 多天圖表目前顯示的日期
+      trainView: 'chain' // 車次圖表類型：'chain'（接力鏈）| 'time'（時間帶）
     },
     trains: {
       date: initialToday,
@@ -1555,8 +1558,10 @@
         action = 'trainLookup';
         payload = { trains: info.trains, dates: dates, mode: s.mode };
       } else {
+        // 多筆姓名一律用 detail 抓資料（圖表需要完整 segments）；
+        // snap.mode 仍保留使用者選擇，清單渲染時若為精簡再於前端過濾。
         action = 'staffSchedule';
-        payload = { names: info.names, dates: dates, mode: s.mode };
+        payload = { names: info.names, dates: dates, mode: info.names.length >= 2 ? 'detail' : s.mode };
       }
     } else if (tab === 'status') {
       action = 'status';
@@ -1597,6 +1602,14 @@
       if (seq !== searchSeq) return;
       s.loading = false;
       s.result = { tab: tab, snap: snap, data: data };
+      // 2 筆以上（姓名或車次）預設圖表；單筆維持清單
+      if (tab === 'lookup' && tokens.length >= 2) {
+        s.view = 'chart';
+        s.chartDate = snap.date;
+        if (snap.kind === 'train') s.trainView = 'chain';
+      } else {
+        s.view = 'list';
+      }
       renderSearchResults();
       var target = $('#searchResults');
       if (target) {
@@ -1643,6 +1656,14 @@
 
     var r = s.result;
     if (r.tab === 'lookup') {
+      var multi = (r.snap.tokens || []).length >= 2;
+      if (multi) {
+        // 2 筆以上：切換控制項常駐，圖表／清單內容依 view 分支
+        var body = r.snap.kind === 'train'
+          ? (s.view === 'chart' ? trainChartHTML(r.snap, r.data) : trainResultsBodyHTML(r.snap, r.data))
+          : (s.view === 'chart' ? staffChartHTML(r.snap, r.data) : staffResultsBodyHTML(r.snap, r.data));
+        return '<div class="results">' + searchViewToggleHTML(r.snap) + body + '</div>';
+      }
       return r.snap.kind === 'train'
         ? trainResultsHTML(r.snap, r.data)
         : staffResultsHTML(r.snap, r.data);
@@ -1657,9 +1678,13 @@
   }
 
   function staffResultsHTML(snap, data) {
+    return '<div class="results">' + staffResultsBodyHTML(snap, data) + '</div>';
+  }
+
+  function staffResultsBodyHTML(snap, data) {
     var modeLabel = snap.mode === 'detail' ? '詳細' : '簡單';
     var label = tokensLabel(snap.tokens);
-    var html = '<div class="results">' +
+    var html =
       resultsHeadHTML('班表查詢', (label ? label + ' · ' : '') + modeLabel + ' · ' + searchRangeLabel(snap));
 
     (data.days || []).forEach(function (day) {
@@ -1670,7 +1695,7 @@
       } else {
         day.staffs.forEach(function (d, index) {
           if (index > 0) html += '<div class="divider-label">第 ' + (index + 1) + ' 位車長</div>';
-          html += staffDayBodyHTML(d);
+          html += staffDayBodyHTML(snap.mode === 'simple' ? staffSimpleView(d) : d);
         });
       }
       html += '</div>';
@@ -1691,7 +1716,15 @@
     if (!data.days || !data.days.length) {
       html += '<div class="card result-card">' + emptyHTML('查無班表資料。') + '</div>';
     }
-    return html + '</div>';
+    return html;
+  }
+
+  // 多筆姓名查詢改用 detail 抓資料後，精簡模式在前端把 segments 過濾成只剩車次
+  function staffSimpleView(d) {
+    var copy = {};
+    Object.keys(d || {}).forEach(function (key) { copy[key] = d[key]; });
+    copy.segments = (d.segments || []).filter(function (seg) { return seg.kind === 'train'; });
+    return copy;
   }
 
   function staffDayBodyHTML(d) {
@@ -1776,6 +1809,10 @@
   }
 
   function trainResultsHTML(snap, data) {
+    return '<div class="results">' + trainResultsBodyHTML(snap, data) + '</div>';
+  }
+
+  function trainResultsBodyHTML(snap, data) {
     var days = data.days || [];
     var unique = {};
     var hitKeys = {};
@@ -1791,7 +1828,7 @@
 
     var people = Object.keys(unique).length;
     var label = tokensLabel(snap.tokens) || snap.train || '';
-    var html = '<div class="results">' +
+    var html =
       resultsHeadHTML('車次反查', label + ' · ' + people + ' 位車長 · ' + searchRangeLabel(snap));
 
     days.forEach(function (day) {
@@ -1833,7 +1870,535 @@
         '<div class="result-note">' + esc(missed.join('、')) + '</div></div>';
     }
 
+    return html;
+  }
+
+  // ============================================================
+  // 查詢結果：圖表（2 筆以上）
+  // 人員時間帶／車次接力鏈／車次時間帶
+  // 時間單位：營運日 00:00（台北）起算分鐘數，跨夜 > 1440
+  // ============================================================
+  function chartDayStartMs(iso) {
+    return new Date(String(iso || '') + 'T00:00:00+08:00').getTime();
+  }
+
+  function chartMinOf(ms, dayStart) {
+    return Math.round((Number(ms) - dayStart) / 60000);
+  }
+
+  function chartHHMM(min) {
+    var m = ((Math.round(min) % 1440) + 1440) % 1440;
+    return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  }
+
+  function chartPct(min, domain) {
+    var span = domain.max - domain.min;
+    if (span <= 0) return 0;
+    return Math.round((min - domain.min) / span * 1000) / 10;
+  }
+
+  // 圖表／清單切換控制項（僅 2 筆以上顯示）
+  function searchViewToggleHTML(snap) {
+    var s = state.search;
+    if (snap.kind === 'train') {
+      var chainActive = s.view === 'chart' && s.trainView === 'chain';
+      var timeActive = s.view === 'chart' && s.trainView === 'time';
+      return '<div class="seg seg-3 search-view-toggle" role="tablist">' +
+        '<button type="button" role="tab" data-action="set-train-view" data-view="chain" ' +
+        'class="' + (chainActive ? 'active' : '') + '">接力鏈</button>' +
+        '<button type="button" role="tab" data-action="set-train-view" data-view="time" ' +
+        'class="' + (timeActive ? 'active' : '') + '">時間帶</button>' +
+        '<button type="button" role="tab" data-action="set-train-view" data-view="list" ' +
+        'class="' + (s.view === 'list' ? 'active' : '') + '">清單</button>' +
+        '</div>';
+    }
+    return '<div class="seg seg-2 search-view-toggle" role="tablist">' +
+      '<button type="button" role="tab" data-action="set-search-view" data-view="chart" ' +
+      'class="' + (s.view === 'chart' ? 'active' : '') + '">圖表</button>' +
+      '<button type="button" role="tab" data-action="set-search-view" data-view="list" ' +
+      'class="' + (s.view === 'list' ? 'active' : '') + '">清單</button>' +
+      '</div>';
+  }
+
+  // 多天查詢：圖表上方的日期 chips（清單仍顯示全部天數）
+  function chartDateChipsHTML(days) {
+    var s = state.search;
+    if (!days || days.length <= 1) return '';
+    return '<div class="chart-date-chips">' + days.map(function (d) {
+      return '<button type="button" class="chip' + (d.date === s.chartDate ? ' active' : '') + '" ' +
+        'data-action="set-chart-date" data-date="' + esc(d.date) + '">' +
+        esc(fmtMD(d.date)) + (d.date === state.today ? ' 今天' : '') + '</button>';
+    }).join('') + '</div>';
+  }
+
+  function chartLegendHTML(type) {
+    var items;
+    if (type === 'staff') {
+      items = [
+        ['lg-train', '值乘'], ['lg-report', '報到'], ['lg-rest', '中場'],
+        ['lg-post', '後整'], ['lg-overnight', '跨夜'], ['lg-leave', '放假'],
+        ['lg-empty', '無班表／查無'], ['lg-now', '現在']
+      ];
+    } else if (type === 'time') {
+      items = [
+        ['lg-train', '值乘'], ['lg-gap', '空檔'], ['lg-overlap', '重疊'], ['lg-now', '現在']
+      ];
+    } else {
+      items = [
+        ['lg-train', '值乘段'], ['lg-connect', '交接'], ['lg-gap', '空檔'], ['lg-overlap', '重疊']
+      ];
+    }
+    return '<div class="chart-legend">' + items.map(function (it) {
+      return '<span><i class="' + it[0] + '"></i>' + esc(it[1]) + '</span>';
+    }).join('') + '</div>';
+  }
+
+  // 車次查詢中沒有命中的車次（圖表下方要列出，不靜默消失）
+  function chartMissedTokens(snap, data) {
+    var titles = {};
+    (data.days || []).forEach(function (day) {
+      (day.hits || []).forEach(function (hit) {
+        (hit.matched || []).forEach(function (m) {
+          titles[String(m.title || '').toLowerCase()] = true;
+        });
+      });
+    });
+    return (snap.tokens || []).filter(function (token) {
+      return !titles[String(token).toLowerCase()];
+    });
+  }
+
+  // ------------------------------------------------------------
+  // A. 人員時間帶（每人一列，同一時間軸）
+  // ------------------------------------------------------------
+  function staffChartHTML(snap, data) {
+    var days = data.days || [];
+    var s = state.search;
+    var date = days.some(function (d) { return d.date === s.chartDate; })
+      ? s.chartDate
+      : (days.length ? days[0].date : snap.date);
+    var day = null;
+    days.forEach(function (d) { if (d.date === date) day = d; });
+
+    var rows = staffChartRows(snap, day, data, date);
+    return '<div class="card result-card chart-card">' +
+      chartDateChipsHTML(days) +
+      chartLegendHTML('staff') +
+      ganttChartHTML({ date: date, rows: rows, labelW: 96, showNow: true }) +
+      '<div class="chart-note">圖表固定顯示完整班表；點任一列可開啟該車長當日完整班表。</div>' +
+      '</div>';
+  }
+
+  // 列順序：姓名照輸入；同名多群組各一列；查無的車長也保留一列
+  function staffChartRows(snap, day, data, date) {
+    var rows = [];
+    var pool = ((day && day.staffs) || []).slice();
+    var missing = (data.missing || []).slice();
+
+    (snap.tokens || []).forEach(function (token) {
+      var target = String(token || '').trim().toLowerCase();
+      var claimed = [];
+      for (var i = pool.length - 1; i >= 0; i--) {
+        var name = String((pool[i].staff || {}).name || '').trim().toLowerCase();
+        if (name === target) {
+          claimed.unshift(pool[i]);
+          pool.splice(i, 1);
+        }
+      }
+      if (claimed.length) {
+        claimed.forEach(function (d) { rows.push(staffChartRow(d, date)); });
+        return;
+      }
+      for (var j = 0; j < missing.length; j++) {
+        if (String(missing[j].name || '').trim().toLowerCase() === target) {
+          rows.push(staffMissingRow(missing[j]));
+          missing.splice(j, 1);
+          return;
+        }
+      }
+    });
+    missing.forEach(function (m) { rows.push(staffMissingRow(m)); });
+    return rows;
+  }
+
+  function staffChartRow(d, date) {
+    var staff = d.staff || {};
+    var row = {
+      kind: d.kind || 'empty',
+      label: '<span class="glabel-name">' + esc(staff.name) + '</span>' +
+        '<span class="tag-group">' + esc(staff.group) + '</span>',
+      bars: [],
+      band: null,
+      click: {
+        action: 'open-staff-day',
+        name: staff.name,
+        group: staff.group,
+        date: date,
+        aria: '查看 ' + esc(staff.name) + ' ' + esc(fmtMD(date)) + ' 的完整班表'
+      }
+    };
+    if (d.kind === 'leave') {
+      row.band = {
+        cls: 'is-leave',
+        text: (d.label || d.leaveCategory || '放假') + (d.leaveRange ? ' · ' + d.leaveRange : '')
+      };
+    } else if (d.kind !== 'work' || !d.segments || !d.segments.length) {
+      row.band = { cls: 'is-empty', text: '無班表' };
+    } else {
+      var dayStart = chartDayStartMs(date);
+      row.bars = (d.segments || []).map(function (seg) {
+        var title = String(seg.title || '') +
+          (seg.station ? ' ' + seg.station + (seg.toStation ? '→' + seg.toStation : '') : '') +
+          ' ' + seg.start + '–' + seg.end + (seg.endDayOffset ? ' (+' + seg.endDayOffset + ')' : '');
+        return {
+          cls: seg.kind,
+          start: chartMinOf(seg.startMs, dayStart),
+          end: chartMinOf(seg.endMs, dayStart),
+          text: seg.title,
+          title: title
+        };
+      });
+    }
+    return row;
+  }
+
+  function staffMissingRow(m) {
+    return {
+      kind: 'missing',
+      label: '<span class="glabel-name">' + esc(m.name) + '</span>' +
+        '<span class="glabel-flag">查無</span>',
+      bars: [],
+      band: { cls: 'is-empty', text: m.reason === 'noSchedule' ? '有名單但無班表資料' : '查無此車長' },
+      click: null
+    };
+  }
+
+  // ------------------------------------------------------------
+  // B/C. 車次圖表共用：把 hits[].matched 攤平成值乘段（依 startMs 排序）
+  // ------------------------------------------------------------
+  function chainLegsFromDay(day, date) {
+    var dayStart = chartDayStartMs(date);
+    var legs = [];
+    ((day && day.hits) || []).forEach(function (hit) {
+      (hit.matched || []).forEach(function (m) {
+        legs.push({
+          title: String(m.title || ''),
+          crew: (hit.staff || {}).name || '',
+          group: (hit.staff || {}).group || '',
+          station: m.station || '',
+          toStation: m.toStation || '',
+          start: m.start,
+          end: m.end,
+          startMs: m.startMs,
+          startMin: chartMinOf(m.startMs, dayStart),
+          endMin: chartMinOf(m.endMs, dayStart)
+        });
+      });
+    });
+    legs.sort(function (a, b) {
+      return a.startMs - b.startMs || a.startMin - b.startMin || a.endMin - b.endMin ||
+        a.title.localeCompare(b.title, 'zh-Hant');
+    });
+    return legs;
+  }
+
+  function trainChartHTML(snap, data) {
+    var days = data.days || [];
+    var s = state.search;
+    var date = days.some(function (d) { return d.date === s.chartDate; })
+      ? s.chartDate
+      : (days.length ? days[0].date : snap.date);
+    var day = null;
+    days.forEach(function (d) { if (d.date === date) day = d; });
+
+    var html = '<div class="card result-card chart-card">' + chartDateChipsHTML(days);
+    if (s.trainView === 'time') {
+      html += chartLegendHTML('time') +
+        ganttChartHTML({ date: date, rows: trainTimeRows(snap, day, date), labelW: 112, showNow: true });
+    } else {
+      html += chartLegendHTML('chain') + chainChartHTML(day, date);
+    }
+    var missed = chartMissedTokens(snap, data);
+    var note = '僅顯示車長值乘段（不含報到、中場、後整）。';
+    if (missed.length) note = '未命中車次：' + missed.join('、') + '。' + note;
+    html += '<div class="chart-note">' + esc(note) + '</div>';
+    html += '</div>';
+    return html;
+  }
+
+  // B. 車次接力鏈：每列一個實際車號；交接連線、空檔虛線、重疊紅線
+  function chainChartHTML(day, date) {
+    var legs = chainLegsFromDay(day, date);
+    if (!legs.length) return '<div class="tl-empty">這天沒有車長值乘命中車次</div>';
+    var html = '<div class="chain">';
+    legs.forEach(function (leg, i) {
+      if (i > 0) html += chainLinkHTML(legs[i - 1], leg);
+      html += chainLegHTML(leg, date);
+    });
     return html + '</div>';
+  }
+
+  function chainLegHTML(leg, date) {
+    var title = leg.title + ' ' + leg.station + '→' + (leg.toStation || '—') +
+      ' ' + leg.crew + ' ' + leg.start + '–' + leg.end;
+    return '<button type="button" class="chain-leg" data-action="open-staff-day"' +
+      ' data-name="' + esc(leg.crew) + '" data-group="' + esc(leg.group) + '"' +
+      ' data-date="' + esc(date) + '" title="' + esc(title) + '"' +
+      ' aria-label="查看 ' + esc(leg.crew) + ' ' + esc(fmtMD(date)) + ' 的完整班表">' +
+      '<span class="chain-station">' + esc(leg.station || '—') + '</span>' +
+      '<span class="chain-mid">' +
+      '<span class="chain-path"></span>' +
+      '<span class="chain-meta"><span class="train-badge">' + esc(leg.title) + '</span>' +
+      '<span class="chain-crew">' + esc(leg.crew) + '</span>' +
+      '<span class="chain-time">' + esc(leg.start) + '–' + esc(leg.end) +
+      (leg.endMin >= 1440 ? ' +1' : '') + '</span></span>' +
+      '</span>' +
+      '<span class="chain-station">' + esc(leg.toStation || '—') + '</span>' +
+      '</button>';
+  }
+
+  function chainLinkHTML(prev, cur) {
+    var gap = cur.startMin - prev.endMin;
+    var sameStation = !!prev.toStation && !!cur.station && prev.toStation === cur.station;
+    var cls = gap < 0 ? 'is-overlap' : gap === 0 ? 'is-connect' : 'is-gap';
+    var label = gap < 0 ? '重疊 ' + (-gap) + ' 分'
+      : gap === 0 ? (sameStation ? '交接 · ' + prev.toStation : '交接')
+        : '空檔 ' + gap + ' 分';
+    return '<div class="chain-link ' + cls + '">' +
+      '<span class="chain-link-rail"></span>' +
+      '<span class="chain-link-label">' + esc(label) + '</span>' +
+      (sameStation ? '' : '<span class="chain-warn">⚠ 交接站不一致</span>') +
+      '</div>';
+  }
+
+  // C. 車次時間帶：每列一個車次，bar 是車長值乘段
+  function trainTimeRows(snap, day, date) {
+    var legs = chainLegsFromDay(day, date);
+    var groups = [];
+    var byTitle = {};
+
+    legs.forEach(function (leg) {
+      var key = leg.title.toLowerCase();
+      if (!byTitle[key]) {
+        byTitle[key] = { title: leg.title, legs: [], firstStart: leg.startMin };
+        groups.push(byTitle[key]);
+      }
+      byTitle[key].legs.push(leg);
+    });
+    groups.sort(function (a, b) { return a.firstStart - b.firstStart; });
+
+    var rows = groups.map(function (g) {
+      var bars = g.legs.map(function (leg) {
+        return {
+          cls: 'train',
+          start: leg.startMin,
+          end: leg.endMin,
+          text: leg.crew,
+          title: leg.title + ' ' + leg.crew + ' ' + leg.start + '–' + leg.end +
+            ' ' + leg.station + '→' + (leg.toStation || '—'),
+          click: {
+            action: 'open-staff-day',
+            name: leg.crew,
+            group: leg.group,
+            date: date,
+            aria: '查看 ' + esc(leg.crew) + ' ' + esc(fmtMD(date)) + ' 的完整班表'
+          }
+        };
+      });
+      var sorted = bars.slice().sort(function (a, b) { return a.start - b.start; });
+      var dashes = [];
+      var ends = {};
+      var ticks = [];
+      sorted.forEach(function (b) { ends[b.end] = true; });
+      for (var i = 1; i < sorted.length; i++) {
+        if (sorted[i].start > sorted[i - 1].end) {
+          dashes.push({ from: sorted[i - 1].end, to: sorted[i].start });
+        }
+        if (ends[sorted[i].start] && ticks.indexOf(sorted[i].start) < 0) {
+          ticks.push(sorted[i].start);
+        }
+      }
+      return {
+        kind: 'work',
+        label: '<span class="train-badge">' + esc(g.title) + '</span>' + trainDirLabel(g.legs),
+        bars: bars,
+        dashes: dashes,
+        ticks: ticks
+      };
+    });
+
+    // 查無的車次：補空列，不靜默消失
+    var found = {};
+    var seenMiss = {};
+    groups.forEach(function (g) { found[g.title.toLowerCase()] = true; });
+    (snap.tokens || []).forEach(function (token) {
+      var key = String(token).toLowerCase();
+      if (found[key] || seenMiss[key]) return;
+      seenMiss[key] = true;
+      rows.push({
+        kind: 'missing',
+        label: '<span class="train-badge">' + esc(token) + '</span><span class="glabel-dir">查無</span>',
+        bars: [],
+        band: { cls: 'is-empty', text: '查無此車次' }
+      });
+    });
+    return rows;
+  }
+
+  // 列標籤的方向：用每條值乘腿的上下車站序判斷；多腿不同向 → 多方向
+  function trainDirLabel(legs) {
+    var dirs = [];
+    (legs || []).forEach(function (leg) {
+      var d = trainDirection(leg.title, leg.station, leg.toStation);
+      if (d && dirs.indexOf(d) < 0) dirs.push(d);
+    });
+    if (!dirs.length) return '';
+    if (dirs.length > 1) return '<span class="glabel-dir">多方向</span>';
+    return '<span class="glabel-dir">' + esc(dirs[0]) + '</span>';
+  }
+
+  // ------------------------------------------------------------
+  // 時間軸（Gantt）本體：軸刻度 + 列 + 現在線
+  // ------------------------------------------------------------
+  function ganttDomain(rows) {
+    var min = null;
+    var max = null;
+    rows.forEach(function (row) {
+      (row.bars || []).forEach(function (bar) {
+        if (min === null || bar.start < min) min = bar.start;
+        if (max === null || bar.end > max) max = bar.end;
+      });
+    });
+    if (min === null) return { min: 360, max: 1080 };
+    min -= 30;
+    max += 30;
+    if (max - min < 240) {
+      var mid = (min + max) / 2;
+      min = mid - 120;
+      max = mid + 120;
+    }
+    return { min: min, max: max };
+  }
+
+  // 重疊的 bar 分層（不同 lane），不互相遮蓋；回傳 lane 數
+  function ganttAssignLanes(bars) {
+    var laneEnds = [];
+    var sorted = bars.slice().sort(function (a, b) { return a.start - b.start || a.end - b.end; });
+    sorted.forEach(function (bar) {
+      var lane = -1;
+      for (var i = 0; i < laneEnds.length; i++) {
+        if (laneEnds[i] <= bar.start) { lane = i; break; }
+      }
+      if (lane < 0) {
+        lane = laneEnds.length;
+        laneEnds.push(0);
+      }
+      laneEnds[lane] = bar.end;
+      bar.lane = lane;
+    });
+    for (var i = 0; i < sorted.length; i++) {
+      for (var j = i + 1; j < sorted.length; j++) {
+        if (sorted[j].start >= sorted[i].end) break;
+        sorted[i].overlap = true;
+        sorted[j].overlap = true;
+      }
+    }
+    return laneEnds;
+  }
+
+  function ganttRowHTML(row, domain, date) {
+    var lanes = ganttAssignLanes(row.bars || []);
+    var trackH = Math.max(1, lanes.length) * 22;
+    var track = '';
+
+    (row.bars || []).forEach(function (bar) {
+      var left = chartPct(bar.start, domain);
+      var width = Math.max(chartPct(bar.end, domain) - left, 0.4);
+      var showText = width >= 13 && bar.text;
+      var tag = 'span';
+      var attrs = '';
+      if (bar.click) {
+        tag = 'button';
+        attrs = ' type="button" data-action="' + esc(bar.click.action) + '"' +
+          ' data-name="' + esc(bar.click.name) + '" data-group="' + esc(bar.click.group || '') + '"' +
+          ' data-date="' + esc(bar.click.date) + '"';
+      }
+      track += '<' + tag + attrs + ' class="gbar ' + esc(bar.cls || '') + (bar.overlap ? ' is-overlap' : '') + '"' +
+        ' style="left:' + left + '%;width:' + width + '%;top:' + (bar.lane * 22) + 'px"' +
+        ' title="' + esc(bar.title || bar.text || '') + '">' +
+        (showText ? '<span class="gbar-text">' + esc(bar.text) + '</span>' : '') +
+        '</' + tag + '>';
+    });
+
+    (row.dashes || []).forEach(function (d) {
+      var left = chartPct(d.from, domain);
+      var width = Math.max(chartPct(d.to, domain) - left, 0.4);
+      if (width >= 0.5) {
+        track += '<span class="gdash" style="left:' + left + '%;width:' + width + '%"></span>';
+      }
+    });
+
+    (row.ticks || []).forEach(function (m) {
+      track += '<span class="gtickline" style="left:' + chartPct(m, domain) + '%"></span>';
+    });
+
+    if (row.band) {
+      track += '<span class="gband ' + esc(row.band.cls) + '">' + esc(row.band.text) + '</span>';
+    }
+
+    var cls = 'gantt-row' + (row.kind ? ' is-' + row.kind : '');
+    var inner = '<span class="glabel">' + row.label + '</span>' +
+      '<span class="gtrack" style="height:' + trackH + 'px">' + track + '</span>';
+
+    if (row.click) {
+      return '<button type="button" class="' + cls + '" data-action="' + esc(row.click.action) + '"' +
+        ' data-name="' + esc(row.click.name) + '" data-group="' + esc(row.click.group || '') + '"' +
+        ' data-date="' + esc(row.click.date) + '" aria-label="' + esc(row.click.aria || '') + '">' +
+        inner + '</button>';
+    }
+    return '<div class="' + cls + '">' + inner + '</div>';
+  }
+
+  function ganttChartHTML(opts) {
+    var rows = opts.rows || [];
+    var domain = ganttDomain(rows);
+    var date = opts.date;
+    var showNow = !!opts.showNow && isToday(date);
+    var nowMin = null;
+    if (showNow) {
+      nowMin = chartMinOf(nowMs(), chartDayStartMs(date));
+      if (nowMin < domain.min || nowMin > domain.max) {
+        nowMin = null;
+        showNow = false;
+      }
+    }
+
+    var span = domain.max - domain.min;
+    var step = span <= 240 ? 30 : span <= 540 ? 60 : span <= 1080 ? 120 : 180;
+    var ticks = '';
+    for (var t = Math.ceil(domain.min / step) * step; t <= domain.max; t += step) {
+      var suffix = t >= 1440 ? ' +1' : t < 0 ? ' -1' : '';
+      ticks += '<span class="gantt-tick-label" style="left:' + chartPct(t, domain) + '%">' +
+        esc(chartHHMM(t) + suffix) + '</span>';
+    }
+
+    var body = '';
+    rows.forEach(function (row) {
+      body += ganttRowHTML(row, domain, date);
+    });
+
+    var nowHTML = '';
+    if (showNow) {
+      nowHTML = '<div class="gantt-now" style="left:' + chartPct(nowMin, domain) + '%"' +
+        ' title="現在 ' + esc(hhmmOf(nowMs())) + '">' +
+        '<span class="gantt-now-label">' + esc(hhmmOf(nowMs())) + '</span></div>';
+    }
+
+    return '<div class="gantt" style="--label-w:' + Number(opts.labelW || 96) + 'px">' +
+      '<div class="gantt-axis">' + ticks + '</div>' +
+      '<div class="gantt-body">' + body +
+      '<div class="gantt-overlay">' + nowHTML + '</div>' +
+      '</div></div>';
   }
 
   function staffHeadHTML(staff, shift) {
@@ -2494,6 +3059,27 @@
       case 'set-mode':
         s.mode = el.getAttribute('data-mode') === 'simple' ? 'simple' : 'detail';
         renderSearch();
+        return;
+
+      case 'set-search-view':
+        s.view = el.getAttribute('data-view') === 'chart' ? 'chart' : 'list';
+        renderSearchResults();
+        return;
+
+      case 'set-train-view': {
+        var trainView = el.getAttribute('data-view') || 'chain';
+        if (trainView === 'list') s.view = 'list';
+        else {
+          s.view = 'chart';
+          s.trainView = trainView;
+        }
+        renderSearchResults();
+        return;
+      }
+
+      case 'set-chart-date':
+        s.chartDate = el.getAttribute('data-date') || s.chartDate;
+        renderSearchResults();
         return;
 
       case 'set-keyword':
