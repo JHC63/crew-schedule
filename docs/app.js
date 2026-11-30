@@ -1602,14 +1602,10 @@
       if (seq !== searchSeq) return;
       s.loading = false;
       s.result = { tab: tab, snap: snap, data: data };
-      // 2 筆以上（姓名或車次）預設圖表；單筆維持清單
-      if (tab === 'lookup' && tokens.length >= 2) {
-        s.view = 'chart';
-        s.chartDate = snap.date;
-        if (snap.kind === 'train') s.trainView = 'chain';
-      } else {
-        s.view = 'list';
-      }
+      // 預設一律清單；2 筆以上仍保留圖表切換（使用者可自行切換）
+      s.view = 'list';
+      s.chartDate = snap.date;
+      if (snap.kind === 'train') s.trainView = 'chain';
       renderSearchResults();
       var target = $('#searchResults');
       if (target) {
@@ -1984,8 +1980,8 @@
     return '<div class="card result-card chart-card">' +
       chartDateChipsHTML(days) +
       chartLegendHTML('staff') +
-      ganttChartHTML({ date: date, rows: rows, labelW: 96, showNow: true }) +
-      '<div class="chart-note">圖表固定顯示完整班表；點任一欄可開啟該車長當日完整班表。</div>' +
+      ganttChartHTML({ date: date, rows: rows, labelW: 92, showNow: true }) +
+      '<div class="chart-note">圖表固定顯示完整班表；圖表超過螢幕寬度時可往右滑動；點任一列可開啟該車長當日完整班表。</div>' +
       '</div>';
   }
 
@@ -2115,7 +2111,7 @@
     var html = '<div class="card result-card chart-card">' + chartDateChipsHTML(days);
     if (s.trainView === 'time') {
       html += chartLegendHTML('time') +
-        ganttChartHTML({ date: date, rows: trainTimeRows(snap, day, date), labelW: 112, showNow: true });
+        ganttChartHTML({ date: date, rows: trainTimeRows(snap, day, date), labelW: 120, showNow: true });
     } else {
       html += chartLegendHTML('chain') + chainChartHTML(day, date);
     }
@@ -2266,8 +2262,8 @@
   }
 
   // ------------------------------------------------------------
-  // 時間軸（垂直版）本體：左側刻度欄 + 欄位（人／車次） + 現在線
-  // 時間往下走：上=早、下=晚；跨夜 >1440 刻度標 +1、起點 <0 標 -1
+  // 時間軸（水平版）本體：上方每小時刻度 + 列（人／車次）+ 現在線
+  // 寬度超出螢幕時可在圖表內往右滑動；左側名稱欄固定（sticky）不會滑掉
   // ------------------------------------------------------------
   function ganttDomain(rows) {
     var min = null;
@@ -2315,28 +2311,26 @@
     return laneEnds;
   }
 
-  // 固定 0.6px/分（24h ≈ 864px，手機直向捲動）；短班自動放大，最小圖表高 280px
+  // 每小時 48px 起跳；短班自動放大到填滿螢幕可用寬（超出就往右滑）
   function ganttScaleOf(domain) {
     var span = domain.max - domain.min;
-    return Math.min(1.2, Math.max(0.6, 280 / span));
+    var avail = Math.max(300, (document.documentElement.clientWidth || 500) - 160);
+    return Math.max(0.8, avail / span);
   }
 
-  // 刻度間距至少 48px（避免文字擠在一起），步進對齊 30 分鐘
-  function ganttTickStep(pxPerMin) {
-    return Math.max(30, Math.ceil(48 / pxPerMin / 30) * 30);
-  }
-
-  function ganttColHTML(row, domain, pxPerMin, date) {
+  function ganttRowHTML(row, domain, pxPerMin, date, hourPcts) {
     var lanes = ganttAssignLanes(row.bars || []);
     var laneCount = Math.max(1, lanes.length);
-    var laneW = 100 / laneCount;
+    var laneH = 100 / laneCount;
     var track = '';
 
     (row.bars || []).forEach(function (bar) {
-      var top = Math.round((bar.start - domain.min) * pxPerMin);
-      var h = Math.max(Math.round((bar.end - bar.start) * pxPerMin), 3);
-      var showText = h >= 14 && bar.text;
-      var showSub = h >= 30 && bar.sub;
+      var left = chartPct(bar.start, domain);
+      var width = Math.max(chartPct(bar.end, domain) - left, 0.3);
+      var wpx = width / 100 * (domain.max - domain.min) * pxPerMin;
+      var lanePx = 30 / laneCount;
+      var showText = wpx >= 40 && bar.text && lanePx >= 14;
+      var showSub = showText && bar.sub && lanePx >= 26;
       var tag = 'span';
       var attrs = '';
       if (bar.click) {
@@ -2346,53 +2340,52 @@
           ' data-date="' + esc(bar.click.date) + '"';
       }
       track += '<' + tag + attrs + ' class="gbar ' + esc(bar.cls || '') + (bar.overlap ? ' is-overlap' : '') + '"' +
-        ' style="top:' + top + 'px;height:' + h + 'px;left:' + (bar.lane * laneW + 1.5) + '%;width:' + (laneW - 3) + '%"' +
+        ' style="left:' + (left + 0.4) + '%;width:' + (width - 0.8) + '%;top:' + (bar.lane * laneH) + '%;height:' + laneH + '%"' +
         ' title="' + esc(bar.title || bar.text || '') + '">' +
         (showText ? '<span class="gbar-text">' + esc(bar.text) +
           (showSub ? '<i>→' + esc(bar.sub) + '</i>' : '') + '</span>' : '') +
         '</' + tag + '>';
     });
 
+    if ((row.bars || []).length) {
+      hourPcts.forEach(function (p) {
+        track += '<i class="ggrid-line" style="left:' + p + '%"></i>';
+      });
+    }
+
     (row.dashes || []).forEach(function (d) {
-      var top = Math.round((d.from - domain.min) * pxPerMin);
-      var h = Math.round((d.to - d.from) * pxPerMin);
-      if (h >= 3) {
-        track += '<span class="gdash" style="top:' + top + 'px;height:' + h + 'px"></span>';
+      var left = chartPct(d.from, domain);
+      var width = Math.max(chartPct(d.to, domain) - left, 0.3);
+      if (width >= 0.5) {
+        track += '<span class="gdash" style="left:' + left + '%;width:' + width + '%"></span>';
       }
     });
 
     (row.ticks || []).forEach(function (m) {
-      track += '<span class="gtickline" style="top:' + Math.round((m - domain.min) * pxPerMin) + 'px"></span>';
+      track += '<span class="gtickline" style="left:' + chartPct(m, domain) + '%"></span>';
     });
 
     if (row.band) {
-      track += '<span class="vband ' + esc(row.band.cls) + '">' + esc(row.band.text) + '</span>';
+      track += '<span class="gband ' + esc(row.band.cls) + '">' + esc(row.band.text) + '</span>';
     }
 
-    var cls = 'vcol' + (row.kind ? ' is-' + row.kind : '');
+    var cls = 'gantt-row' + (row.kind ? ' is-' + row.kind : '');
+    var inner = '<span class="glabel">' + row.label + '</span>' +
+      '<span class="gtrack">' + track + '</span>';
+
     if (row.click) {
       return '<button type="button" class="' + cls + '" data-action="' + esc(row.click.action) + '"' +
         ' data-name="' + esc(row.click.name) + '" data-group="' + esc(row.click.group || '') + '"' +
         ' data-date="' + esc(row.click.date) + '" aria-label="' + esc(row.click.aria || '') + '">' +
-        track + '</button>';
+        inner + '</button>';
     }
-    return '<div class="' + cls + '">' + track + '</div>';
-  }
-
-  // 欄位標頭（姓名＋群組／車次＋抵達站＋方向）；人員欄頭同樣可點開當日班表
-  function ganttHeadHTML(row) {
-    var cls = 'vcol-head' + (row.kind ? ' is-' + row.kind : '');
-    if (row.click) {
-      return '<button type="button" class="' + cls + '" data-action="' + esc(row.click.action) + '"' +
-        ' data-name="' + esc(row.click.name) + '" data-group="' + esc(row.click.group || '') + '"' +
-        ' data-date="' + esc(row.click.date) + '">' + row.label + '</button>';
-    }
-    return '<span class="' + cls + '">' + row.label + '</span>';
+    return '<div class="' + cls + '">' + inner + '</div>';
   }
 
   function ganttChartHTML(opts) {
     var rows = opts.rows || [];
     var domain = ganttDomain(rows);
+    var labelW = Number(opts.labelW || 92);
     var date = opts.date;
     var showNow = !!opts.showNow && isToday(date);
     var nowMin = null;
@@ -2405,56 +2398,36 @@
     }
 
     var pxPerMin = ganttScaleOf(domain);
-    var step = ganttTickStep(pxPerMin);
-    var chartH = Math.round((domain.max - domain.min) * pxPerMin);
+    var trackW = Math.round((domain.max - domain.min) * pxPerMin);
 
-    // 刻度：步進刻度＋上下邊界刻度（軸端永遠有標示，跨夜 +1／前一天 -1 才一定看得到）；
-    // 邊界刻度與步進刻度太近（<45px）時以邊界取代，維持相鄰刻度間距 ≥ 45px
-    var tickList = [];
-    for (var t0 = Math.ceil(domain.min / step) * step; t0 <= domain.max; t0 += step) {
-      tickList.push(t0);
-    }
-    [domain.min, domain.max].forEach(function (edge) {
-      var conflicts = tickList.filter(function (t1) {
-        return Math.abs(t1 - edge) * pxPerMin < 45;
-      });
-      if (conflicts.length) {
-        tickList = tickList.filter(function (t1) { return conflicts.indexOf(t1) < 0; });
-      }
-      tickList.push(edge);
-    });
-    tickList.sort(function (a, b) { return a - b; });
-
-    var heads = '';
-    var cols = '';
-    var grid = '';
-    var tickMarks = '';
-    tickList.forEach(function (t) {
-      var y = Math.round((t - domain.min) * pxPerMin);
+    // 每小時一格刻度（放大字級）；跨夜 >1440 標 +1、前一天 <0 標 -1
+    var ticks = '';
+    var hourPcts = [];
+    for (var t = Math.ceil(domain.min / 60) * 60; t <= domain.max; t += 60) {
+      var p = chartPct(t, domain);
       var suffix = t >= 1440 ? ' +1' : t < 0 ? ' -1' : '';
-      tickMarks += '<span class="vgutter-tick" style="top:' + y + 'px">' + esc(chartHHMM(t) + suffix) + '</span>';
-      grid += '<i class="vgrid-line" style="top:' + y + 'px"></i>';
-    });
-
-    rows.forEach(function (row) {
-      heads += ganttHeadHTML(row);
-      cols += ganttColHTML(row, domain, pxPerMin, date);
-    });
-
-    var nowLine = '';
-    var nowTick = '';
-    if (showNow) {
-      var ny = Math.round((nowMin - domain.min) * pxPerMin);
-      nowLine = '<div class="vnow" style="top:' + ny + 'px" title="現在 ' + esc(hhmmOf(nowMs())) + '"></div>';
-      nowTick = '<span class="vgutter-now" style="top:' + ny + 'px">' + esc(hhmmOf(nowMs())) + '</span>';
+      ticks += '<span class="gantt-tick" style="left:' + p + '%">' + esc(chartHHMM(t) + suffix) + '</span>';
+      hourPcts.push(p);
     }
 
-    return '<div class="vchart">' +
-      '<div class="vhead"><span class="vhead-spacer"></span><div class="vcols-head">' + heads + '</div></div>' +
-      '<div class="vmain">' +
-      '<div class="vgutter" style="height:' + chartH + 'px">' + tickMarks + nowTick + '</div>' +
-      '<div class="vbody" style="height:' + chartH + 'px">' + grid + cols + nowLine + '</div>' +
-      '</div></div>';
+    var body = '';
+    rows.forEach(function (row) {
+      body += ganttRowHTML(row, domain, pxPerMin, date, hourPcts);
+    });
+
+    var nowHTML = '';
+    if (showNow) {
+      nowHTML = '<div class="gantt-now" style="left:' + chartPct(nowMin, domain) + '%"' +
+        ' title="現在 ' + esc(hhmmOf(nowMs())) + '">' +
+        '<span class="gantt-now-label">' + esc(hhmmOf(nowMs())) + '</span></div>';
+    }
+
+    return '<div class="hchart">' +
+      '<div class="hchart-inner" style="--label-w:' + labelW + 'px;width:' + (labelW + trackW) + 'px">' +
+      '<div class="gantt-axis" style="margin-left:' + labelW + 'px;width:' + trackW + 'px">' + ticks + '</div>' +
+      '<div class="gantt-body">' + body +
+      '<div class="gantt-overlay" style="left:' + labelW + 'px;width:' + trackW + 'px">' + nowHTML + '</div>' +
+      '</div></div></div>';
   }
 
   function staffHeadHTML(staff, shift) {

@@ -387,3 +387,21 @@ baseline 留檔：`test/results-baseline.txt`、`%TEMP%\opencode\run-api-baselin
 **結果**：run.js 48 題、run-api.js 24/24、UI **156/156**、run-affected.js 126/126、run-affected-page.js 64/64。
 
 **已知限制**：10 人以上欄寬約 44px（姓名靠 ellipsis，未做欄內横向捲動）；接力鏈維持直式堆疊未改。
+
+---
+
+## 11. 2026/11/30（三）：改回水平＋每小時放大刻度＋圖表內横向滑動；預設清單（使用者回饋）
+
+**起因**：垂直版看得到全部但掃視方向不直覺；使用者要水平＋放大小時刻度，寬度靠「往右滑」解決，並把**預設改回清單**。
+
+**改法**（`docs/app.js` 圖表渲染＋`docs/styles.css`；資料來源、→抵達站、點擊行為不變）：
+- 時間帶改回**水平**（每人／每車次一列，`vcol/vgutter/vnow/vband`→`gantt-row/gantt-axis/gantt-now/gband`；`ganttColHTML/ganttHeadHTML`→`ganttRowHTML`）。
+- **每小時一格刻度**、字級 8.5px→**11px**；每小時步進天然涵蓋負區（前一天 <0 標 -1），垂直版的「邊界刻度取代」邏輯整組移除。
+- **圖表內横向滑動**：`.hchart{overflow-x:auto}`＋`.hchart-inner` 明確寬度（labelW＋軌道寬）；軌道寬＝span×比例，**0.8px/分（48px/小時）起跳、短班自動放大填滿可用寬（`clientWidth-160`、下限 300px）**；名稱欄 `position:sticky; left:0` 固定（白底＋右側陰影），滑動時對照不被滑掉；每小時淡格線畫在各列軌道內（bar 之下）。
+- bar 兩行文字門檻改看**寬度**：bar 寬 ≥40px 才顯示（車次／車長；人員車次 bar 加 `→抵達站` 第二行；lane 分層時 lanePx<14px 不顯示文字）。gtrack 高 30px。
+- **預設清單**：`runSearch` 成功後一律 `view='list'`；2 筆以上保留切換控制項（`set-search-view`／`set-train-view`）。
+- 測試：UI self-test 156 → **160 項**（選擇器隨行為改回；新增：預設清單×3、sticky 名稱欄、長班可滑動（scrollWidth>clientWidth）、短班軌道 ≥300px、每小時刻度間距 ≥45px；實測 47px／66px）。
+
+**結果**：run.js 48 題、run-api.js 24/24、UI **160/160**、run-affected.js 126/126、run-affected-page.js 64/64。
+
+**已知限制**：比例在渲染當下以 `documentElement.clientWidth` 估算可用寬，轉向／縮放視窗後需重新查詢或切換檢視才會重算；10 人以上姓名靠 ellipsis。

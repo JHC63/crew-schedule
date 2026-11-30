@@ -70,7 +70,7 @@ node test\run-api.js
 powershell -NoProfile -ExecutionPolicy Bypass -File .\test\build-api-test.ps1
 & 'C:\Program Files\Google\Chrome\Application\chrome.exe' --headless=new --disable-gpu --virtual-time-budget=8000 --dump-dom "file:///C:/Users/User/Documents/預設專案/test/_api-test.html"
 
-# 4. 前端 UI self-test（156 項）；檢查 <title>UI ALL PASSED</title>
+# 4. 前端 UI self-test（160 項）；檢查 <title>UI ALL PASSED</title>
 powershell -NoProfile -ExecutionPolicy Bypass -File .\test\build-preview.ps1
 & 'C:\Program Files\Google\Chrome\Application\chrome.exe' --headless=new --disable-gpu --allow-file-access-from-files --window-size=500,900 --virtual-time-budget=45000 --dump-dom "file:///C:/Users/User/Documents/預設專案/test/_preview.html#test"
 
@@ -161,22 +161,23 @@ cmd /c "node tools\build-timetable.js --csv `"C:\Users\User\Documents\佳合資�
 
 ## 查詢結果圖表（2 筆以上，docs/app.js）
 
-查詢（班表頁籤）一次查 2 筆以上（2+ 姓名或 2+ 車次）時，預設顯示圖表；單筆維持清單、無切換控制項。
+查詢（班表頁籤）結果**一律預設清單**；一次查 2 筆以上（2+ 姓名或 2+ 車次）時額外顯示圖表／清單切換控制項（單筆無切換）。
 
-- **控制項**：姓名查詢 `[圖表][清單]`；車次查詢 `[接力鏈][時間帶][清單]`（預設接力鏈）。切換只 `renderSearchResults()` 重繪，不重新查詢。action：`set-search-view`／`set-train-view`／`set-chart-date`。
-- **state**：`search.view`（'chart'|'list'）、`search.chartDate`（多天 chips 用）、`search.trainView`（'chain'|'time'）。`runSearch` 成功後 2 筆以上 → `view='chart'`、`chartDate=snap.date`、車次 `trainView='chain'`；單筆 → `view='list'`。
-- **姓名圖表**：每人一**欄**（欄頭姓名＋群組標籤，欄頭同樣可點），bar 色＝segments kind（值乘綠/報到藍/中場黃/後整灰/跨夜紫），放假整欄淡藍、無班表灰色（直排帶）、查無保留一欄（`data.missing`，姓名在欄頭）。點整欄＝`open-staff-day`。
+- **控制項**：姓名查詢 `[圖表][清單]`；車次查詢 `[接力鏈][時間帶][清單]`（切到圖表時預設接力鏈）。切換只 `renderSearchResults()` 重繪，不重新查詢。action：`set-search-view`／`set-train-view`／`set-chart-date`。
+- **state**：`search.view`（'chart'|'list'）、`search.chartDate`（多天 chips 用）、`search.trainView`（'chain'|'time'）。`runSearch` 成功後一律 `view='list'`、`chartDate=snap.date`、車次 `trainView='chain'`。
+- **姓名圖表**：每人一列（姓名＋群組標籤，sticky 名稱欄），bar 色＝segments kind（值乘綠/報到藍/中場黃/後整灰/跨夜紫），放假整列淡藍、無班表灰色、查無保留一列（`data.missing`）。點整列＝`open-staff-day`。
 - **車次接力鏈**：每列一個實際車號（matched startMs 排序）；交接站相同且 gap=0→實線、gap>0→虛線「空檔 N 分」、gap<0→紅線「重疊 N 分」、交接站不一致→⚠。只畫值乘段（卡片下方註明），點段＝`open-staff-day`。
-- **車次時間帶**：每車次一**欄**（欄頭 badge＋`→抵達站`＋`trainDirection` 方向；多腿不同向→多方向；抵達站取最後一段的迄站），bar=值乘段（bar 內放車長）、同車次 legs 重疊→欄內分 lane 紅框不遮蓋（`ganttAssignLanes`）、交接點水平刻線、空檔直向虛線。查無車次補空欄。
-- **時間軸（垂直）**：時間**往下走**（上=早、下=晚），左側 48px 刻度欄；營運日 00:00（`new Date(iso + 'T00:00:00+08:00')`）起算分鐘數；跨夜 >1440、刻度標 `+1`；起點在前一天（<0）軸向上延伸、刻度標 `-1`，bar 不消失；union ±30 分 padding、不固定 24 小時。比例固定 0.6px/分（24h≈864px 直向捲動）、短班自動放大、**圖表最小高 280px**（取代橫式的「最小 4 小時窗口」）；刻度步進由「相鄰間距 ≥45px」反推（邊界刻度與步進刻度 <45px 時以邊界取代，軸端必標）；今天畫「現在」水平線（刻度欄內標時間）。
-- **bar 內文字（垂直）**：bar 高 ≥14px 顯示車次／車長；≥30px 車次 bar 加第二行 `→抵達站`（短班只畫色塊，資訊在 `title`）。
+- **車次時間帶**：每車次一列（列標 badge＋`→抵達站`＋`trainDirection` 方向；多腿不同向→多方向；抵達站取最後一段的迄站），bar=值乘段（bar 內放車長）、同車次 legs 重疊→分 lane 紅框不遮蓋（`ganttAssignLanes`）、交接點垂直刻線、空檔虛線。查無車次補空列。
+- **時間軸（水平＋横向滑動）**：營運日 00:00（`new Date(iso + 'T00:00:00+08:00')`）起算分鐘數；**每小時一格刻度**（字級 11px 放大），跨夜 >1440 標 `+1`、前一天 <0 標 `-1`（每小時步進天然涵蓋負區，不需邊界刻度）；union ±30 分 padding、不固定 24 小時。軌道寬＝span×比例（**0.8px/分＝48px/小時起跳**；短班自動放大到填滿可用寬 `clientWidth-160`、下限 300px），超出螢幕→`.hchart` 容器內**往右滑動**（名稱欄 `position:sticky` 固定不會滑掉）；今天畫「現在」垂直線。
+- **bar 內文字**：bar 寬 ≥40px 顯示（車次／車長）；人員圖表車次 bar 同時加第二行 `→抵達站`（短班只畫色塊，資訊在 `title`）。
+- **預設清單**：`runSearch` 成功後一律 `view='list'`（2 筆以上保留 `[圖表][清單]`／`[接力鏈][時間帶][清單]` 切換，切換只重繪不重查）。
 - **多天**：圖表上方日期 chips 一次看一天；清單仍顯示全部天數。
 - **資料來源**：姓名圖表＝`staffSchedule` 的 `days[].staffs[].segments`（多筆一律 `mode:'detail'`）；車次圖表＝`trainLookup` 的 `days[].hits[].matched`（不受 mode 影響）。查無的車長／車次由 `data.missing` 與未命中 token 補列，不靜默消失。
 - **多筆姓名查詢一律 `mode:'detail'` 抓資料**（圖表要完整 segments），但 `snap.mode` 保留使用者選擇；清單渲染時 `snap.mode==='simple'` 由前端 `staffSimpleView()` 過濾成只剩 `kind==='train'`。`snap.mode` 是**查詢當下的快照**——先查詢再切精簡不會回溯過濾（與單筆一致）。
 - 圖表固定顯示完整班表；表單「完整／精簡」只影響清單。車次圖表用 `data.days[].hits[].matched`，不受 mode 影響。
 - 結構教訓：`staffResultsHTML`/`trainResultsHTML` 已拆成 wrapper＋`*BodyHTML`——切換控制項（toggle）要放在 multi 的**共同 wrapper**，只放圖表分支會導致「切到清單回不去」。
 - 圖表組字串全用拼接＋`esc()`；bar 太窄只畫色塊，資訊放 `title`／`aria-label`，不只靠顏色。
-- **測試**：UI self-test 156 項內含圖表情境與邊界（多人／多天／跨夜 +1／-1、放假、無班表、查無、A/B 後綴、同名不同群組、空資料、重疊分層、無縫交接、交接站不一致、刻度間距、圖表最小高、→抵達站、各情境溢出檢查、console 錯誤檢查）；重疊／同名不同群組／負時間用測試內假 fetch 回應覆蓋，`test/data.js` 未動。
+- **測試**：UI self-test 160 項內含圖表情境與邊界（多人／多天／跨夜 +1／-1、放假、無班表、查無、A/B 後綴、同名不同群組、空資料、重疊分層、無縫交接、交接站不一致、每小時刻度間距、短班軌道放大、sticky 名稱欄、長班可滑動、→抵達站、預設清單、各情境溢出檢查、console 錯誤檢查）；重疊／同名不同群組／負時間用測試內假 fetch 回應覆蓋，`test/data.js` 未動。
 
 ## 受影響列車頁（主管用，docs/affected*.html/js/css）
 
