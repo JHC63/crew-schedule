@@ -37,6 +37,17 @@
     }
     return t;
   }
+  // 是否為便乘（車次後綴「便」，代表該車長搭乘本列車前往他站，而非值乘）
+  function isDeadheadTrain(train) {
+    return /便$/.test(String(train || '').trim());
+  }
+  // 由車次號碼推估非定期列車車種（Schedule_S 補列用：A/B 後綴＝迴送、7xxx 四碼＝貨車）
+  function inferScheduleSTrainType(trainNo) {
+    var no = normalizeTrainNo(trainNo);
+    if (/[AB]$/i.test(no)) return '迴送';
+    if (/^7\d{3}$/.test(no)) return '貨車';
+    return '';
+  }
   // 站名正規化（與 Code.gs normalizeStationName 同規則：臺→台、去車站/站尾綴）
   function normStn(name) {
     return String(name || '')
@@ -109,17 +120,29 @@
     return null;
   }
 
-  // ---------- 指定車次：值乘腿排序／交接資訊 ----------
-  // 回傳 [{ seg, handover }]，依 startMs 排序；handover 描述「本腿→下一腿」：
-  //   sameCrew：同一車長續乘；sameStation：下車站＝下一腿上車站；gapMin：兩腿間隔（分，可負）
+  // ---------- 指定車次：乘務區段排序／交接資訊 ----------
+  // 值乘區段（非「便」後綴）與便乘（車次含「便」，僅搭車而非值乘）分開處理：
+  //   - 值乘區段依 startMs 排序，並計算相鄰兩值乘區段的 handover（交班／續乘）
+  //   - 便乘區段不參與交班判定（handover: null，isDeadhead: true），排於值乘區段之後
+  // 回傳 [{ seg, isDeadhead, dutyIndex, handover }]；handover 描述「本段→下一段」：
+  //   sameCrew：同一車長續乘；sameStation：下車站＝下一段上車站；gapMin：兩段間隔（分，可負）
   function orderLegs(segments) {
-    var list = (segments || []).slice().sort(function (a, b) {
+    var duty = [];
+    var deadhead = [];
+    (segments || []).forEach(function (seg) {
+      if (isDeadheadTrain(seg && seg.title)) deadhead.push(seg);
+      else duty.push(seg);
+    });
+    function cmpSeg(a, b) {
       return (Number(a.startMs) || 0) - (Number(b.startMs) || 0) ||
         (Number(a.endMs) || 0) - (Number(b.endMs) || 0) ||
-        String(a.title || '').localeCompare(String(b.title || ''));
-    });
-    return list.map(function (seg, i) {
-      var next = list[i + 1] || null;
+        String(a.title || '').localeCompare(String(b.title || '')) ||
+        String(a.name || '').localeCompare(String(b.name || ''));
+    }
+    duty.sort(cmpSeg);
+    deadhead.sort(cmpSeg);
+    var out = duty.map(function (seg, i) {
+      var next = duty[i + 1] || null;
       var handover = null;
       if (next) {
         handover = {
@@ -128,8 +151,70 @@
           gapMin: Math.round((Number(next.startMs) - Number(seg.endMs)) / 60000)
         };
       }
-      return { seg: seg, handover: handover };
+      return { seg: seg, isDeadhead: false, dutyIndex: i, handover: handover };
     });
+    deadhead.forEach(function (seg) {
+      out.push({ seg: seg, isDeadhead: true, dutyIndex: -1, handover: null });
+    });
+    return out;
+  }
+
+  // ---------- 由 Schedule_S 班表區段合成時刻表（定期時刻表查無時的備援） ----------
+  // 適用於迴送車（+A/B）、貨車（7801/7802 等）等未列於台鐵定期時刻表的車次。
+  // segments 每筆支援 { station, toStation, dep, arr }（分鐘數）或 { station, toStation, startMs, endMs }（搭配 dayStartMs）。
+  // 依各站到／開時間合併並排序，驗證至少 2 站且時間遞增；無法對應站碼或時間矛盾時回 null。
+  function buildTrainFromSegments(trainNo, segments, index, dayStartMs) {
+    var no = normalizeTrainNo(trainNo);
+    if (!no || !segments || !segments.length || !index || !index.nameToId) return null;
+    var nameToId = index.nameToId;
+    var anchors = {};
+    var validLegs = 0;
+    for (var i = 0; i < segments.length; i++) {
+      var seg = segments[i];
+      if (!seg) continue;
+      var idS = nameToId[normStn(seg.station)];
+      var idA = nameToId[normStn(seg.toStation)];
+      if (idS == null || idA == null || idS === idA) continue;
+      var dep = seg.dep != null ? Number(seg.dep)
+        : (seg.startMs != null && dayStartMs != null ? Math.round((Number(seg.startMs) - dayStartMs) / 60000) : null);
+      var arr = seg.arr != null ? Number(seg.arr)
+        : (seg.endMs != null && dayStartMs != null ? Math.round((Number(seg.endMs) - dayStartMs) / 60000) : null);
+      if (dep == null || arr == null || isNaN(dep) || isNaN(arr)) continue;
+      if (arr < dep) arr += 1440;
+      validLegs++;
+      if (!anchors[idS]) anchors[idS] = { arrMin: Infinity, arrMax: -Infinity, depMin: Infinity, depMax: -Infinity, hasArr: false, hasDep: false };
+      if (!anchors[idA]) anchors[idA] = { arrMin: Infinity, arrMax: -Infinity, depMin: Infinity, depMax: -Infinity, hasArr: false, hasDep: false };
+      anchors[idS].hasDep = true;
+      if (dep < anchors[idS].depMin) anchors[idS].depMin = dep;
+      if (dep > anchors[idS].depMax) anchors[idS].depMax = dep;
+      anchors[idA].hasArr = true;
+      if (arr < anchors[idA].arrMin) anchors[idA].arrMin = arr;
+      if (arr > anchors[idA].arrMax) anchors[idA].arrMax = arr;
+    }
+    if (!validLegs) return null;
+    var stops = Object.keys(anchors).map(function (id) {
+      var a = anchors[id];
+      var arrT = a.hasArr ? a.arrMin : a.depMin;
+      var depT = a.hasDep ? a.depMax : a.arrMax;
+      return [id, arrT, depT];
+    });
+    if (stops.length < 2) return null;
+    stops.sort(function (x, y) { return x[1] - y[1] || x[2] - y[2]; });
+    for (var j = 0; j < stops.length; j++) {
+      if (stops[j][1] > stops[j][2]) return null;
+      if (j > 0 && stops[j][1] < stops[j - 1][2]) return null;
+    }
+    return {
+      no: no,
+      type: inferScheduleSTrainType(no),
+      typeCode: '',
+      headsign: '',
+      extraTrain: false,
+      source: 'schedule_s',
+      serviceDay: { mon: 1, tue: 1, wed: 1, thu: 1, fri: 1, sat: 1, sun: 1, holiday: 1 },
+      note: '時刻來源：Schedule_S 班表（僅含班表起訖與交接站）',
+      stops: stops
+    };
   }
 
   // ---------- 站索引 ----------
@@ -341,6 +426,8 @@
     parseHM: parseHM,
     fmtMin: fmtMin,
     normalizeTrainNo: normalizeTrainNo,
+    isDeadheadTrain: isDeadheadTrain,
+    inferScheduleSTrainType: inferScheduleSTrainType,
     normalizeTrainInput: normalizeTrainInput,
     resolveTrainNo: resolveTrainNo,
     normStn: normStn,
@@ -348,6 +435,7 @@
     filterStations: filterStations,
     resolveStation: resolveStation,
     orderLegs: orderLegs,
+    buildTrainFromSegments: buildTrainFromSegments,
     makeIndex: makeIndex,
     interpolateAt: interpolateAt,
     passInfo: passInfo,

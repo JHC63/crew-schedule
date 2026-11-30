@@ -10,12 +10,14 @@
 //   --kms <path>   站名→KM 對照（預設 tools/station-kms.json，存在才做站碼 vs KM 驗證）
 //   --overrides <path> 人工補對照車次（預設 tools/timetable-overrides.json，存在才合併）
 //
-// 正規化規則（§8.3，依 2026/11/25 實測資料定案）：
-//   - 去「便」後綴：1288便 → 1288（實測時間全吻合）
+// 正規化規則（§8.3，依實務資料定案）：
+//   - 去「便」後綴：1288便 → 1288（車長便乘搭車，仍屬同一班定期車）
 //   - 去括號附註：3148(3146) → 3148（實測時間吻合）
-//   - A/B 後綴（115A、156B、3292B便…）＝折返續開腿，定期表查無且基數車為反方向／另一班
-//     → **不**自動退回基數（會對到錯的車），進 unmatched.txt 人工補（tools/timetable-overrides.json）
-//   - 對不上的一律進 unmatched.txt，不做模糊比對硬猜
+//   - A/B 後綴（115A、156B、3292B便…）＝迴送車，以及貨車（7201、7202、7801、7802…）
+//     皆不在台鐵定期時刻表（TDX）內，且 A/B 不可退回基數車
+//   - 時刻表優先序：TDX 定期時刻表 ＞ timetable-overrides.json ＞ 工作表 Schedule_S 補列
+//     （Schedule_S 補列以該車次在班表中的起訖／交接站時間合成，標記 source: 'schedule_s'）
+//   - 僅當 TDX、overrides 與 Schedule_S 皆無法建立有效站序時，才列入 unmatched.txt
 //
 // 輸出驗證報告（§10 三份的精神）：
 //   tools/reports/unmatched.txt     母體車次在 TDX 查不到的清單（最重要，防靜默漏車）
@@ -30,6 +32,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const CORE = require(path.join(__dirname, '..', 'docs', 'affected-core.js'));
 
 // ---------- 參數 ----------
 function argValue(name, fallback) {
@@ -108,17 +111,36 @@ const C_TRAIN = col('train'), C_S = col('s_station'), C_A = col('a_station'),
   .forEach((c) => { if (c[0] < 0) throw new Error('CSV 缺欄位：' + c[1]); });
 
 const legs = [];
+const slotState = new Map();   // group/index → { off, prev }（與 Code.gs buildSlotTimeline 同規則，處理跨夜）
 for (const r of csvRows.slice(1)) {
   const train = String(r[C_TRAIN] || '').trim();
   if (!/^\d/.test(train)) continue;            // 非班次列（例假／休息日／跨夜）不入母體
+  const group = String(r[C_GROUP] || '').trim();
+  const index = String(r[C_INDEX] || '').trim();
+  const depRaw = parseHM(r[C_ST]);
+  const arrRaw = parseHM(r[C_AT]);
+  let dep = depRaw;
+  let arr = arrRaw;
+  if (dep != null && arr != null) {
+    const slotKey = group + '\u0000' + index;
+    const st = slotState.get(slotKey) || { off: 0, prev: -1 };
+    dep += st.off;
+    while (dep < st.prev) { st.off += 1440; dep += 1440; }
+    arr += st.off;
+    while (arr < dep) { st.off += 1440; arr += 1440; }
+    st.prev = arr;
+    slotState.set(slotKey, st);
+  }
   legs.push({
     train: train,
     s: String(r[C_S] || '').trim(),
     a: String(r[C_A] || '').trim(),
-    dep: parseHM(r[C_ST]),
-    arr: parseHM(r[C_AT]),
-    group: String(r[C_GROUP] || '').trim(),
-    index: String(r[C_INDEX] || '').trim()
+    dep: dep,
+    arr: arr,
+    depRaw: depRaw,
+    arrRaw: arrRaw,
+    group: group,
+    index: index
   });
 }
 
@@ -205,13 +227,15 @@ for (const [no, tLegs] of legGroups) {
       continue;
     }
     const dT = stops[iS][2], aT = stops[iA][1];
-    let lArr = leg.arr;
-    if (lArr < leg.dep) lArr += 1440;
-    if (Math.abs(dT - leg.dep) > 1 || Math.abs(aT - lArr) > 1) {
+    let lDep = leg.dep, lArr = leg.arr;
+    // 若 TDX 車次首班即過午夜（00:xx），比對時對齊 ±1440
+    if (lDep - dT > 720) { lDep -= 1440; lArr -= 1440; }
+    else if (dT - lDep > 720) { lDep += 1440; lArr += 1440; }
+    if (Math.abs(dT - lDep) > 1 || Math.abs(aT - lArr) > 1) {
       timeMismatches.push({
         train: leg.train, no: no,
         leg: leg.s + '→' + leg.a + '（' + leg.group + '/' + leg.index + '）',
-        reason: '班表 ' + fmt(leg.dep) + '-' + fmt(lArr) + ' vs TDX ' + fmt(dT) + '-' + fmt(aT)
+        reason: '班表 ' + fmt(lDep) + '-' + fmt(lArr) + ' vs TDX ' + fmt(dT) + '-' + fmt(aT)
       });
     }
   }
@@ -247,6 +271,33 @@ for (const t of overrides) {
     if (normalizeCandidates(key).indexOf(no) >= 0) unmatched.delete(key);
   }
 }
+
+// ---------- Schedule_S 補列（優先序：TDX 定期時刻表 ＞ overrides ＞ Schedule_S） ----------
+// 迴送車（+A/B）、貨車（7201/7202/7801/7802 等）不在定期時刻表，直接由 Schedule_S 起訖／交接站合成
+const nameToIdObj = {};
+for (const [id, name] of Object.entries(stationNameById)) {
+  const n = normStn(name);
+  if (nameToIdObj[n] == null) nameToIdObj[n] = id;
+}
+const fallbackGroups = new Map();   // 正規化車次 no → { rawKeys: Set, legs: [] }
+for (const [rawTrain, tLegs] of unmatched) {
+  const no = CORE.normalizeTrainNo(rawTrain);
+  if (!fallbackGroups.has(no)) fallbackGroups.set(no, { rawKeys: new Set(), legs: [] });
+  const g = fallbackGroups.get(no);
+  g.rawKeys.add(rawTrain);
+  for (const l of tLegs) g.legs.push(l);
+}
+const scheduleSFallback = [];
+for (const [no, g] of fallbackGroups) {
+  const segs = g.legs.map((l) => ({ station: l.s, toStation: l.a, dep: l.dep, arr: l.arr }));
+  const built = CORE.buildTrainFromSegments(no, segs, { nameToId: nameToIdObj });
+  if (built) {
+    trains.push(built);
+    scheduleSFallback.push({ no: no, type: built.type, stops: built.stops, legs: g.legs });
+    for (const rawKey of g.rawKeys) unmatched.delete(rawKey);
+  }
+}
+const scheduleSFallbackSet = new Set(scheduleSFallback.map((x) => x.no));
 
 // ---------- 站清單：匯入車次停靠站 ∪ CSV 站（inStationTable）----------
 const csvStationNames = new Set();
@@ -290,11 +341,18 @@ const meta = {
   effectiveDate: dateOnly(tdx.EffectiveDate),
   expireDate: dateOnly(tdx.ExpireDate),
   source: { csv: path.basename(CSV_PATH), tdx: path.basename(TDX_PATH) },
-  counts: { trains: trains.length, stations: stations.length, unmatched: unmatched.size, overridden: overridden.size },
+  counts: {
+    trains: trains.length,
+    tdx: legGroups.size,
+    scheduleSFallback: scheduleSFallback.length,
+    stations: stations.length,
+    unmatched: unmatched.size,
+    overridden: overridden.size
+  },
   notes: [
     '時間為營運日 00:00 起算分鐘數，跨夜 >1440',
-    'serviceDay 以星期比對為主；holiday 帶入 TDX NationalHolidays，前端 v1 無假日曆不判定',
-    'A/B 後綴折返續開腿不在 TDX 定期表：見 tools/reports/unmatched.txt 與 tools/timetable-overrides.json'
+    '時刻表優先序：TDX 定期時刻表 ＞ overrides ＞ Schedule_S 班表（迴送車 +A/B、貨車等以班表起訖／交接站合成）',
+    'serviceDay 以星期比對為主；holiday 帶入 TDX NationalHolidays，前端 v1 無假日曆不判定'
   ]
 };
 
@@ -307,7 +365,8 @@ const CONFIG_PATH = path.join(ROOT, 'docs', 'config.js');
 let versionStr = '';
 if (fs.existsSync(CONFIG_PATH)) {
   let cfg = fs.readFileSync(CONFIG_PATH, 'utf8');
-  versionStr = dateOnly(meta.srcUpdateTime).replace(/-/g, '') + 'T' + String(meta.srcUpdateTime).slice(11, 19).replace(/:/g, '');
+  versionStr = dateOnly(meta.srcUpdateTime).replace(/-/g, '') + 'T' +
+    String(meta.srcUpdateTime).slice(11, 19).replace(/:/g, '') + '-n' + trains.length;
   if (/TIMETABLE_VERSION\s*:/.test(cfg)) {
     cfg = cfg.replace(/TIMETABLE_VERSION\s*:\s*'[^']*'/, "TIMETABLE_VERSION: '" + versionStr + "'");
   } else {
@@ -321,32 +380,26 @@ if (fs.existsSync(CONFIG_PATH)) {
 // ---------- 報告：unmatched.txt ----------
 fs.mkdirSync(REPORT_DIR, { recursive: true });
 const unLines = [];
-unLines.push('unmatched：Schedule_S 母體車次在 TDX 定期時刻表查不到（' + unmatched.size + ' 筆車次）');
+unLines.push('unmatched：TDX 定期時刻表與 Schedule_S 補列皆無法建立有效站序的車次（' + unmatched.size + ' 筆）');
 unLines.push('產生時間：' + generatedAt);
 unLines.push('來源 CSV：' + CSV_PATH);
 unLines.push('');
-unLines.push('處理方式：這些車次「不會」出現在 docs/data/timetable.json，受影響列車頁面無法計算它們');
-unLines.push('（頁面會顯示「無時刻表」提示，不會靜默漏列——主管至少看得到有哪些班次缺資料）。');
-unLines.push('補法：在 tools/timetable-overrides.json 加該車次的完整停靠序列（TDX ExtraTrainTimetable');
-unLines.push('或行車系統查詢），再重跑本腳本。格式見 tools/timetable-overrides.example.json。');
-unLines.push('');
-for (const [train, tLegs] of unmatched) {
-  const cands = normalizeCandidates(train);
-  const m = /^(\d+)/.exec(train);
-  const base = m ? m[1] : '';
-  const baseInTdx = base && tdxByNo.has(base);
-  let reason = 'TDX 定期表查無此車次（候選：' + cands.join('、') + '）';
-  if (/[AB]$/.test(train.replace(/便$/, '')) && baseInTdx) {
-    reason = 'A/B 後綴＝折返續開腿，定期表只有基數車 ' + base + '（方向／時刻與本腿不同，不可自動套用）';
-  } else if (base && !baseInTdx) {
-    reason = 'TDX 定期表查無此車次（基數 ' + base + ' 亦無——可能為專開／加班車）';
-  }
-  unLines.push('■ ' + train + '（' + reason + '）');
-  for (const l of tLegs) {
-    unLines.push('    班次 ' + l.group + '/' + l.index + '：' + l.s + '→' + l.a + '　' +
-      (l.dep != null ? fmt(l.dep) : '?') + '-' + (l.arr != null ? fmt(l.arr) : '?'));
-  }
+if (unmatched.size === 0) {
+  unLines.push('（無——全部母體車次皆已由 TDX 定期時刻表或 Schedule_S 班表建立完成。）');
   unLines.push('');
+} else {
+  unLines.push('處理方式：這些車次站名無法對應站碼或時間序異常，無法寫入 docs/data/timetable.json。');
+  unLines.push('補法：檢查站名或在 tools/timetable-overrides.json 補完整停靠序列後重跑本腳本。');
+  unLines.push('');
+  for (const [train, tLegs] of unmatched) {
+    const cands = normalizeCandidates(train);
+    unLines.push('■ ' + train + '（候選：' + cands.join('、') + '；無法由 Schedule_S 合成有效站序）');
+    for (const l of tLegs) {
+      unLines.push('    班次 ' + l.group + '/' + l.index + '：' + l.s + '→' + l.a + '　' +
+        (l.dep != null ? fmt(l.dep) : '?') + '-' + (l.arr != null ? fmt(l.arr) : '?'));
+    }
+    unLines.push('');
+  }
 }
 fs.writeFileSync(path.join(REPORT_DIR, 'unmatched.txt'), unLines.join('\n') + '\n', 'utf8');
 
@@ -357,13 +410,25 @@ rep.push('產生時間：' + generatedAt);
 rep.push('CSV：' + CSV_PATH + '（班次列 ' + legs.length + '，非班次列不計）');
 rep.push('TDX：' + TDX_PATH + '（車次 ' + tdxByNo.size + '，SrcUpdateTime ' + meta.srcUpdateTime + '，有效期 ' + meta.effectiveDate + '～' + meta.expireDate + '）');
 rep.push('');
-rep.push('[1] 母體覆蓋');
+rep.push('[1] 母體覆蓋（優先序：TDX 定期時刻表 ＞ overrides ＞ Schedule_S 補列）');
 const ruleStat = {};
 for (const v of matchOf.values()) ruleStat[v.rule] = (ruleStat[v.rule] || 0) + 1;
-rep.push('    唯一車次字串 ' + matchOf.size + ' → 對到 TDX 車次 ' + legGroups.size +
-  '（正規化統計：' + JSON.stringify(ruleStat) + '）' + (overrides.length ? '＋人工補 ' + overrides.length : '') + '＝匯入 ' + trains.length + ' 筆；unmatched ' + unmatched.size + ' 筆（見 unmatched.txt）');
-const coveredLegs = legs.filter((l) => matchOf.has(l.train) || normalizeCandidates(l.train).some((c) => overrideByNo.has(c))).length;
+rep.push('    TDX 定期車次 ' + legGroups.size + ' 筆（正規化統計：' + JSON.stringify(ruleStat) + '）' +
+  (overrides.length ? '＋人工補 ' + overrides.length : '') +
+  '＋Schedule_S 補列 ' + scheduleSFallback.length + ' 筆＝共匯入 ' + trains.length + ' 筆；unmatched ' + unmatched.size + ' 筆');
+const coveredLegs = legs.filter((l) =>
+  matchOf.has(l.train) ||
+  normalizeCandidates(l.train).some((c) => overrideByNo.has(c)) ||
+  scheduleSFallbackSet.has(CORE.normalizeTrainNo(l.train))
+).length;
 rep.push('    班次列覆蓋：' + coveredLegs + ' / ' + legs.length + '（' + (legs.length ? Math.round((coveredLegs / legs.length) * 100) : 0) + '%）');
+if (scheduleSFallback.length) {
+  rep.push('    Schedule_S 補列明細（迴送車／貨車等）：');
+  for (const f of scheduleSFallback) {
+    const seq = f.stops.map((s) => (stationNameById[s[0]] || s[0]) + '(' + CORE.fmtMin(s[1]) + (s[2] !== s[1] ? '/' + CORE.fmtMin(s[2]) : '') + ')').join(' → ');
+    rep.push('      - ' + f.no + (f.type ? ' [' + f.type + ']' : '') + '：' + seq);
+  }
+}
 rep.push('');
 rep.push('[2] 班次時間比對（CSV vs TDX，±1 分，跨夜修正）');
 rep.push('    不一致：' + timeMismatches.length + ' 筆' + (timeMismatches.length ? '' : '（全部吻合）'));

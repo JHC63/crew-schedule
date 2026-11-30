@@ -504,6 +504,77 @@ const rRevC = CORE.classifyRider(
 eq('22h 彰化→嘉義（區間內）→ alighting', rRevC.delayOn, 'alighting');
 
 // ============================================================
+// 23. 2026/11/30：便乘（車次＋便）判斷與指定車次分離交班
+// ============================================================
+eq('23a isDeadheadTrain 1288便 → true', CORE.isDeadheadTrain('1288便'), true);
+eq('23b isDeadheadTrain 3292B便 → true', CORE.isDeadheadTrain('3292B便'), true);
+eq('23c isDeadheadTrain 3217 → false', CORE.isDeadheadTrain('3217'), false);
+eq('23d isDeadheadTrain 115A → false', CORE.isDeadheadTrain('115A'), false);
+// 2274：同起站同時開車，2274便（嘉義→民雄 19:56–20:05）與 2274（嘉義→彰化 19:56–21:20）
+// 便乘不得排在值乘前面、不得產生「交接站不一致」
+const ORD23A = CORE.orderLegs([
+  { title: '2274便', station: '嘉義', toStation: '民雄', startMs: 1196 * M17, endMs: 1205 * M17, group: 'A', name: '甲' },
+  { title: '2274', station: '嘉義', toStation: '彰化', startMs: 1196 * M17, endMs: 1280 * M17, group: 'A', name: '乙' }
+]);
+eq('23e 2274 值乘排第一', ORD23A[0].seg.title, '2274');
+eq('23f 2274 值乘 isDeadhead=false, dutyIndex=0', ORD23A[0].isDeadhead === false && ORD23A[0].dutyIndex === 0, true);
+eq('23g 2274 值乘無交班（不與便乘交接）', ORD23A[0].handover, null);
+eq('23h 2274便 排第二且 isDeadhead=true', ORD23A[1].seg.title === '2274便' && ORD23A[1].isDeadhead === true, true);
+eq('23i 2274便 無交班', ORD23A[1].handover, null);
+// 3217：兩段值乘（彰化→嘉義、嘉義→潮州）＋ 一位便乘（屏東→潮州）
+const ORD23B = CORE.orderLegs([
+  { title: '3217', station: '嘉義', toStation: '潮州', startMs: 883 * M17, endMs: 1072 * M17, group: 'A', name: '甲' },
+  { title: '3217便', station: '屏東', toStation: '潮州', startMs: 1053 * M17, endMs: 1072 * M17, group: 'B', name: '乙' },
+  { title: '3217', station: '彰化', toStation: '嘉義', startMs: 790 * M17, endMs: 881 * M17, group: 'C', name: '丙' }
+]);
+eq('23j 3217 第 1 段彰化→嘉義', ORD23B[0].seg.station === '彰化' && ORD23B[0].dutyIndex === 0, true);
+eq('23k 3217 第 1→2 段正常嘉義交班', ORD23B[0].handover && ORD23B[0].handover.sameStation === true && ORD23B[0].handover.gapMin === 2, true);
+eq('23l 3217 第 2 段無交班（不接給便乘）', ORD23B[1].handover, null);
+eq('23m 3217便 排第 3 且 isDeadhead=true', ORD23B[2].isDeadhead === true && ORD23B[2].handover === null, true);
+// 純便乘（如 3251便 兩位）：皆無 handover
+const ORD23C = CORE.orderLegs([
+  { title: '3251便', station: '嘉義', toStation: '新營', startMs: 1097 * M17, endMs: 1118 * M17, group: 'B', name: '甲' },
+  { title: '3251便', station: '屏東', toStation: '潮州', startMs: 1278 * M17, endMs: 1297 * M17, group: 'A', name: '乙' }
+]);
+eq('23n 純便乘皆 isDeadhead=true 且無 handover', ORD23C.every((x) => x.isDeadhead && x.handover === null), true);
+
+// ============================================================
+// 24. 2026/11/30：Schedule_S 備援時刻表合成（迴送車 +A/B、貨車 7xxx）
+// ============================================================
+eq('24a inferScheduleSTrainType 270A → 迴送', CORE.inferScheduleSTrainType('270A'), '迴送');
+eq('24b inferScheduleSTrainType 3292B便 → 迴送', CORE.inferScheduleSTrainType('3292B便'), '迴送');
+eq('24c inferScheduleSTrainType 7801 → 貨車', CORE.inferScheduleSTrainType('7801'), '貨車');
+eq('24d inferScheduleSTrainType 7202 → 貨車', CORE.inferScheduleSTrainType('7202'), '貨車');
+eq('24e inferScheduleSTrainType 114 → 空字串', CORE.inferScheduleSTrainType('114'), '');
+// 單段貨車 7801：彰化 05:03 → 嘉義 07:44
+const T7801 = CORE.buildTrainFromSegments('7801', [
+  { station: '彰化', toStation: '嘉義', dep: 303, arr: 464 }
+], IDX);
+ok('24f 7801 合成成功且 source=schedule_s、type=貨車', !!T7801 && T7801.source === 'schedule_s' && T7801.type === '貨車');
+eq('24g 7801 stops 長度 2', T7801 && T7801.stops.length, 2);
+const tv7801 = T7801 && CORE.traverseSection(T7801, idOf('彰化'), idOf('嘉義'), IDX.posById, nameOf);
+eq('24h 7801 逆向 303→464', tv7801 && tv7801.south === true && tv7801.enter === 303 && tv7801.exit === 464, true);
+// 多段合併 7202（刻意亂序傳入）：高雄 11:00 → 嘉義 14:56；嘉義 15:18 → 彰化 18:30
+const T7202 = CORE.buildTrainFromSegments('7202', [
+  { station: '嘉義', toStation: '彰化', dep: 918, arr: 1110 },
+  { station: '高雄', toStation: '嘉義', dep: 660, arr: 896 }
+], IDX);
+ok('24i 7202 合併 3 站成功', !!T7202 && T7202.stops.length === 3);
+eq('24j 7202 中繼站嘉義保留到/開（896/918）', T7202 && T7202.stops[1][0] === '4080' && T7202.stops[1][1] === 896 && T7202.stops[1][2] === 918, true);
+// 跨夜＋重複區段 3292B（ms 模式）
+const DAY0 = 1700000000000;
+const T3292B = CORE.buildTrainFromSegments('3292B便', [
+  { station: '高雄', toStation: '嘉義', startMs: DAY0 + 1429 * 60000, endMs: DAY0 + 1459 * 60000 },
+  { station: '嘉義', toStation: '民雄', startMs: DAY0 + 1465 * 60000, endMs: DAY0 + 1475 * 60000 },
+  { station: '嘉義', toStation: '民雄', startMs: DAY0 + 1465 * 60000, endMs: DAY0 + 1475 * 60000 }
+], IDX, DAY0);
+ok('24k 3292B ms 模式去重合併成功且 type=迴送', !!T3292B && T3292B.no === '3292B' && T3292B.type === '迴送' && T3292B.stops.length === 3);
+// 站名無法對應 → null
+eq('24l 未知站名 → null', CORE.buildTrainFromSegments('115A', [
+  { station: '七堵', toStation: '火星', dep: 462, arr: 474 }
+], IDX), null);
+
+// ============================================================
 // 結果
 // ============================================================
 console.log('PASS ' + pass + ' / FAIL ' + fail);

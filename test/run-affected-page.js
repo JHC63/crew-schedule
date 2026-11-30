@@ -77,7 +77,15 @@ const TRAINS = [
     stops: [['3360', 645, 645], ['3300', 690, 690]] },
   { no: '125', type: '區間', typeCode: '6', headsign: '往臺北', extraTrain: false,
     serviceDay: { mon: 1, tue: 1, wed: 1, thu: 1, fri: 1, sat: 1, sun: 1, holiday: 1 }, note: '',
-    stops: [['3300', 735, 735], ['1000', 810, 810]] }
+    stops: [['3300', 735, 735], ['1000', 810, 810]] },
+  // 2274 順向（時段外）：嘉義 19:56 → 員林 20:40 → 彰化 21:20（測值乘＋便乘混合）
+  { no: '2274', type: '區間', typeCode: '6', headsign: '往彰化', extraTrain: false,
+    serviceDay: { mon: 1, tue: 1, wed: 1, thu: 1, fri: 1, sat: 1, sun: 1, holiday: 1 }, note: '',
+    stops: [['4080', 1196, 1196], ['3410', 1240, 1241], ['3360', 1280, 1280]] },
+  // 191 逆向（時段外）：彰化 07:55 → 嘉義 08:43（測純便乘）
+  { no: '191', type: '自強', typeCode: '11', headsign: '往嘉義', extraTrain: false,
+    serviceDay: { mon: 1, tue: 1, wed: 1, thu: 1, fri: 1, sat: 1, sun: 1, holiday: 1 }, note: '',
+    stops: [['3360', 475, 475], ['4080', 523, 523]] }
 ];
 // 車長值乘（name 虛構；title 為班表原始車次字串）
 const CREW = [
@@ -121,6 +129,20 @@ const CREW = [
   { name: '小周', group: 'A', label: '114-3', segs: [
     { title: '114', station: '彰化', toStation: '臺中', dep: 630, arr: 709 },
     { title: '125', station: '臺中', toStation: '臺北', dep: 735, arr: 810 }
+  ] },
+  // 2274 值乘＋便乘混合（便乘早下車但不可誤判為第 1 段或交接不一致）
+  { name: '阿德', group: 'A', label: '010-1', segs: [
+    { title: '2274', station: '嘉義', toStation: '彰化', dep: 1196, arr: 1280 }
+  ] },
+  { name: '阿哲', group: 'A', label: '007-1', segs: [
+    { title: '2274便', station: '嘉義', toStation: '員林', dep: 1196, arr: 1240 }
+  ] },
+  // 191 純便乘＋7801 貨車（不在 TRAINS，測 Schedule_S 即時補列）
+  { name: '阿豪', group: 'B', label: '031-2', segs: [
+    { title: '7801', station: '彰化', toStation: '嘉義', dep: 303, arr: 464 }
+  ] },
+  { name: '阿傑', group: 'A', label: '007-2', segs: [
+    { title: '191便', station: '彰化', toStation: '嘉義', dep: 475, arr: 523 }
   ] }
 ];
 const STAFF = CREW.map(function (c) { return { name: c.name, group: c.group }; });
@@ -299,7 +321,7 @@ const selftestScript = `<script>
     step('頁面就緒', function () {
       T('S01 __AFFECTED_READY__', window.__AFFECTED_READY__ === true);
       T('S02 零 JS 錯誤', window.__ERRORS__.length === 0, window.__ERRORS__.join('；'));
-      T('S03 時刻表 meta 已渲染', /車次 11 筆/.test(q('#ttMeta').textContent));
+      T('S03 時刻表 meta 已渲染', /車次 13 筆/.test(q('#ttMeta').textContent));
       T('S04 起站 combobox 未鎖定、點一下列 6 站', (function () {
         var el = q('#fromStation');
         el.click();
@@ -419,51 +441,97 @@ const selftestScript = `<script>
       setVal('#trainNo', '114');
       q('#btnQuery').click();
     });
-    step('指定車次 114：值乘腿', function () {
+    step('指定車次 114：乘務區段', function () {
       var s = stats();
-      T('S41 值乘腿＝3／車長＝3／不足＝0', s.t === '3' && s.c === '3' && s.s === '0',
+      T('S41 乘務區段＝3／車長＝3／不足＝0', s.t === '3' && s.c === '3' && s.s === '0',
         '實際 ' + s.t + '/' + s.c + '/' + s.s);
-      T('S42 統計標籤改「值乘腿」', q('#statTrainsLabel').textContent === '值乘腿');
+      T('S42 統計標籤改「乘務區段」', q('#statTrainsLabel').textContent === '乘務區段');
+      T('S42b 標題與表頭不含「腿」字且表頭切為「開車／抵達」', (function () {
+        var allTxt = q('#trainCardTitle').textContent + q('#trainSummary').textContent +
+          q('#trainTable').textContent + q('#chainBox').textContent + q('#statTrainsLabel').textContent;
+        var headTxt = q('#trainHead').textContent;
+        return allTxt.indexOf('腿') < 0 && headTxt.indexOf('開車') >= 0 && headTxt.indexOf('抵達') >= 0;
+      })());
       T('S43 摘要 114／順向／高雄→臺中', (function () {
         var t = q('#trainSummary').textContent;
         return t.indexOf('114') >= 0 && t.indexOf('順向') >= 0 && t.indexOf('高雄→臺中') >= 0;
       })(), q('#trainSummary').textContent);
-      T('S44 值乘腿 3 列＋交接 2 列',
+      T('S44 值乘區段 3 列＋交班 2 列',
         document.querySelectorAll('#trainBody tr.leg-row').length === 3 &&
         document.querySelectorAll('#trainBody tr.handover-row').length === 2,
         '實際 ' + document.querySelectorAll('#trainBody tr.leg-row').length + '／' +
         document.querySelectorAll('#trainBody tr.handover-row').length);
-      T('S45 影響鏈 3 塊＋2 個交接提示',
+      T('S45 影響鏈 3 塊＋2 個交班提示',
         document.querySelectorAll('.chain-block').length === 3 &&
         document.querySelectorAll('.chain-handover').length === 2,
         '實際 ' + document.querySelectorAll('.chain-block').length + '／' +
         document.querySelectorAll('.chain-handover').length);
-      T('S46 交接文字＝嘉義 小葉→小陳', (function () {
+      T('S46 交班文字＝嘉義 小葉→小陳', (function () {
         var t = q('#chainBox').textContent.replace(/\\s+/g, '');
         return t.indexOf('嘉義09:24／09:26交班：A/小葉→A/小陳（接班）') >= 0;
       })(), q('#chainBox').textContent);
-      T('S47 三腿各自追到下一班', chainBlockText('小葉').indexOf('121') >= 0 &&
+      T('S47 三段各自追到下一班', chainBlockText('小葉').indexOf('121') >= 0 &&
         chainBlockText('小陳').indexOf('123') >= 0 && chainBlockText('小周').indexOf('125') >= 0);
     });
     step('指定車次：延誤快速鍵＋影響鏈', function () {
       q('.tqbtn[data-train-add="15"]').click();
       T('S48 +15 後本車延誤＝15', q('#trainDelay').value === '15');
-      T('S49 值乘腿延誤同步 15', findRow('114').querySelector('.delay-input').value === '15');
+      T('S49 乘務區段延誤同步 15', findRow('114').querySelector('.delay-input').value === '15');
       T('S50 不足＝2（小葉趕不上、小陳不足、小周正常）', stats().s === '2', '實際 ' + stats().s);
       T('S51 小葉鏈趕不上', chainBlockText('小葉').indexOf('趕不上') >= 0, chainBlockText('小葉'));
       T('S52 小陳鏈不足', chainBlockText('小陳').indexOf('不足') >= 0, chainBlockText('小陳'));
       T('S53 小周鏈正常', chainBlockText('小周').indexOf('正常') >= 0, chainBlockText('小周'));
     });
+    step('指定車次：2274 值乘＋便乘分離', function () {
+      setVal('#trainNo', '2274');
+      setVal('#trainDelay', '0');
+      q('#btnQuery').click();
+    });
+    step('2274 結果（便乘不誤判交班）', function () {
+      var sumTxt = q('#trainSummary').textContent;
+      var tblTxt = q('#trainTable').textContent;
+      T('S53b 2274 摘要顯示值乘 1 段｜便乘 1 人',
+        sumTxt.indexOf('值乘 1 段') >= 0 && sumTxt.indexOf('便乘 1 人') >= 0, sumTxt);
+      T('S53c 2274 有便乘分隔列且零交班錯誤警告',
+        document.querySelectorAll('#trainBody tr.deadhead-sep').length === 1 &&
+        document.querySelectorAll('#trainBody tr.handover-row').length === 0 &&
+        tblTxt.indexOf('交接站') < 0, tblTxt);
+      T('S53d 2274 值乘（阿德）排第一、便乘（阿哲）排第二且標「便乘（搭車）」', (function () {
+        var rows = document.querySelectorAll('#trainBody tr.leg-row');
+        return rows.length === 2 && rows[0].textContent.indexOf('阿德') >= 0 &&
+          rows[1].textContent.indexOf('阿哲') >= 0 && rows[1].textContent.indexOf('便乘（搭車）') >= 0;
+      })());
+    });
+    step('指定車次：191 純便乘', function () {
+      setVal('#trainNo', '191');
+      q('#btnQuery').click();
+    });
+    step('191 純便乘結果', function () {
+      var sumTxt = q('#trainSummary').textContent;
+      T('S53e 191 摘要顯示本班無值乘（僅便乘 1 人）', sumTxt.indexOf('本班無值乘（僅便乘 1 人）') >= 0, sumTxt);
+      T('S53f 191 第一列便乘仍可輸入延誤', !!findRow('191').querySelector('.delay-input'));
+    });
+    step('指定車次：7801 貨車（Schedule_S 即時備援）', function () {
+      setVal('#trainNo', '7801');
+      q('#btnQuery').click();
+    });
+    step('7801 貨車結果', function () {
+      var sumTxt = q('#trainSummary').textContent;
+      var warnTxt = q('#warnBox').textContent || '';
+      T('S53g 7801 摘要辨識為貨車且採 Schedule_S 班表時刻',
+        sumTxt.indexOf('貨車') >= 0 && sumTxt.indexOf('Schedule_S 班表') >= 0, sumTxt);
+      T('S53h 7801 不出現無時刻表警告', warnTxt.indexOf('7801') < 0, warnTxt);
+    });
     step('指定車次：115 自動對到 115A', function () {
       setVal('#trainNo', '115');
       q('#btnQuery').click();
     });
-    step('115A 結果（無時刻表）', function () {
+    step('115A 結果（站碼未列→無時刻表備援）', function () {
       var w = q('#warnBox').textContent;
       T('S54 提示自動對到 115A', w.indexOf('已自動對到車次 115A') >= 0, w);
       T('S55 無時刻表改用班表時間', w.indexOf('已改用班表時間計算') >= 0, w);
-      T('S56 值乘腿＝1／車長＝1', stats().t === '1' && stats().c === '1', '實際 ' + stats().t + '/' + stats().c);
-      T('S57 單腿車長＝當日最後一班', chainText().indexOf('當日最後一班') >= 0);
+      T('S56 乘務區段＝1／車長＝1', stats().t === '1' && stats().c === '1', '實際 ' + stats().t + '/' + stats().c);
+      T('S57 單段車長＝當日最後一班', chainText().indexOf('當日最後一班') >= 0);
     });
     step('指定車次：查無車次', function () {
       setVal('#trainNo', '999');
@@ -473,16 +541,32 @@ const selftestScript = `<script>
       T('S58 查無車次 999 提示', q('#warnBox').textContent.indexOf('今日班表查無車次 999') >= 0,
         q('#warnBox').textContent);
     });
-    step('切回起訖區間', function () {
+    step('切回起訖區間（測 05:00–09:00 貨車 7801＋便乘 191）', function () {
       setMode('section');
       T('S59 切回後起訖欄恢復', q('#fromStation').closest('.field').hidden === false &&
         q('#trainNo').closest('.field').hidden === true);
+      setVal('#timeFrom', '05:00');
+      setVal('#timeTo', '09:00');
+      q('#btnQuery').click();
+    });
+    step('05:00–09:00 起訖結果（7801 貨車＋191 便乘）', function () {
+      var r7801 = findRow('7801');
+      var r191 = findRow('191');
+      T('S59b 7801 貨車由 Schedule_S 補列進入起訖篩選', !!r7801 &&
+        r7801.textContent.indexOf('貨車') >= 0 && r7801.textContent.indexOf('班表') >= 0);
+      T('S59c 191 便乘於起訖表與影響鏈皆標示「便乘」', !!r191 &&
+        r191.textContent.indexOf('便乘') >= 0 && chainBlockText('阿傑').indexOf('便乘') >= 0);
+      setVal('#timeFrom', '14:00');
+      setVal('#timeTo', '16:00');
       q('#btnQuery').click();
     });
     step('切回後結果', function () {
       T('S60 起訖查詢仍正常（5 車次／5 車長）', stats().t === '5' && stats().c === '5',
         '實際 ' + stats().t + '/' + stats().c);
-      T('S61 切回後標籤恢復「受影響車次」', q('#statTrainsLabel').textContent === '受影響車次');
+      T('S61 切回後標籤恢復「受影響車次」且表頭恢復「進入／離開」',
+        q('#statTrainsLabel').textContent === '受影響車次' &&
+        q('#trainHead').textContent.indexOf('進入') >= 0 &&
+        q('#trainHead').textContent.indexOf('離開') >= 0);
     });
 
     var i = 0;

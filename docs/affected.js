@@ -593,7 +593,7 @@
     }
     if (r.rule === 'notfound') {
       var inTt = state.tt && state.tt.trains.some(function (t) { return t.no === r.query; });
-      if (inTt) return { error: '車次 ' + r.query + ' 今日沒有車長值乘。' };
+      if (inTt) return { error: '車次 ' + r.query + ' 今日沒有車長值乘或便乘。' };
       return { error: '今日班表查無車次 ' + r.query + '。' };
     }
     var note = '';
@@ -650,6 +650,13 @@
     renderWarnings();
   }
 
+  // 時刻表查詢優先序：定期時刻表（timetable.json，已含 build-time 補列）＞ 即時 Schedule_S 班表合成
+  function resolveTrainTimetable(no, trainByNo) {
+    if (trainByNo && trainByNo[no]) return trainByNo[no];
+    if (!state.crew || !state.crew.byTrain[no] || !state.index) return null;
+    return CORE.buildTrainFromSegments(no, state.crew.byTrain[no], state.index, todayStartMs());
+  }
+
   // ------------------------------------------------------------
   // 計算：L1 篩選 → L2 對人 → L3 影響鏈（§5）
   // ------------------------------------------------------------
@@ -659,7 +666,7 @@
     var t1 = parseHM(state.timeFrom);
     var t2 = parseHM(state.timeTo);
     var warnings = [];
-    var noTimetable = {};    // 班表有值乘但時刻表查不到（§13：不列入，提示）
+    var noTimetable = {};    // 定期時刻表與 Schedule_S 皆無法建立站序（§13：不列入，提示）
     var trainsOut = [];
 
     if (!crew) return { trains: [], chains: [], warnings: warnings, noTimetable: [], stats: { trains: 0, crew: 0, short: 0 } };
@@ -667,13 +674,17 @@
     var trainByNo = {};
     tt.trains.forEach(function (t) { if (!trainByNo[t.no]) trainByNo[t.no] = t; });
 
-    // 母體：當日班表出現的車次（正規化後；§2 只算當日 Schedule_S 有值乘的車次）
+    // 母體：當日班表出現的車次（正規化後；§2 只算當日 Schedule_S 有值乘／便乘的車次）
     var nosToday = {};
-    Object.keys(crew.byTrain).forEach(function (no) { nosToday[no] = true; });
+    var resolvedByNo = {};
+    Object.keys(crew.byTrain).forEach(function (no) {
+      nosToday[no] = true;
+      resolvedByNo[no] = resolveTrainTimetable(no, trainByNo);
+    });
 
     Object.keys(nosToday).forEach(function (no) {
-      var train = trainByNo[no];
-      if (!train) return;   // §13：查不到 → 不列入（noTimetable 提示）
+      var train = resolvedByNo[no];
+      if (!train) return;   // 連 Schedule_S 站碼都無法對應 → 不列入（noTimetable 提示）
       var tv = traverseSection(train);
       if (!tv) return;      // 不經過該區間
       // 方向篩選（§12）：forward＝順向（北上）、reverse＝逆向（南下）
@@ -684,11 +695,21 @@
       // 推估開關（§7.5）
       if (!state.includePass && (!tv.enterStop || !tv.exitStop)) return;
 
-      // L2：值乘車長（§5 Step 3）
+      // L2：車長（區分值乘與便乘；值乘排前、便乘排後）
       var riders = [];
       (crew.byTrain[no] || []).forEach(function (seg) {
         var st = CORE.classifyRider(seg, tv, state.index, state.from, state.to);
-        riders.push({ seg: seg, affected: st.affected, delayOn: st.delayOn, unknownStation: !!st.unknownStation });
+        riders.push({
+          seg: seg,
+          isDeadhead: CORE.isDeadheadTrain(seg.title),
+          affected: st.affected,
+          delayOn: st.delayOn,
+          unknownStation: !!st.unknownStation
+        });
+      });
+      riders.sort(function (a, b) {
+        return (a.isDeadhead === b.isDeadhead ? 0 : (a.isDeadhead ? 1 : -1)) ||
+          (a.seg.startMs - b.seg.startMs);
       });
 
       // 2026/11/27 使用者定案：全車沒有任何受影響車長（且無需人工確認）→ 整列不列，
@@ -713,9 +734,9 @@
       });
     });
 
-    // 無時刻表車次（顯示班表原始車次字串，較易辨認）
+    // 無時刻表車次（定期表與 Schedule_S 皆無法建立有效站序時才提示）
     Object.keys(crew.byTrain).forEach(function (no) {
-      if (trainByNo[no]) return;
+      if (resolvedByNo[no]) return;
       (crew.byTrain[no] || []).forEach(function (seg) {
         var title = String(seg.title || '').trim() || no;
         noTimetable[title] = true;
@@ -757,15 +778,18 @@
     };
   }
 
-  // 指定車次：整趟車次的值乘腿＋每位車長的下一個班（完整影響鏈）
-  // v1 假設整趟延誤 D 分（所有腿一起延後）；每位車長只追下一個班一層。
+  // 指定車次：整趟車次的乘務區段（值乘區段＋便乘人員）與每位車長的下一個班（完整影響鏈）
+  // v1 假設整趟延誤 D 分（所有區段一起延後）；每位車長只追下一個班一層。
   function computeTrainResults() {
     var crew = state.crew;
     var no = state.trainNo;
     var warnings = [];
-    var ttTrain = null;
-    state.tt.trains.forEach(function (t) { if (t.no === no) ttTrain = t; });
+    var trainByNo = {};
+    state.tt.trains.forEach(function (t) { if (!trainByNo[t.no]) trainByNo[t.no] = t; });
+    var ttTrain = resolveTrainTimetable(no, trainByNo);
     var ordered = CORE.orderLegs((crew.byTrain[no] || []).slice());
+    var dutyCount = ordered.filter(function (o) { return !o.isDeadhead; }).length;
+    var deadheadCount = ordered.length - dutyCount;
     var delay = Number(state.delays[no]) || 0;
     var legs = [], chains = [], crewSeen = {};
     var shortCount = 0;
@@ -780,10 +804,12 @@
         delays: state.delays, threshold: state.buffer
       });
       var label = crew.labels[seg.group + '\u0000' + seg.name] || '';
-      var handoverBefore = i > 0 ? ordered[i - 1].handover : null;
+      var handoverBefore = (!item.isDeadhead && item.dutyIndex > 0) ? ordered[i - 1].handover : null;
       var chain = {
         name: seg.name, group: seg.group, label: label,
-        trainNo: no, delay: delay,
+        trainNo: no, rawTitle: seg.title, isDeadhead: !!item.isDeadhead,
+        dutyIndex: item.dutyIndex, dutyCount: dutyCount,
+        delay: delay,
         section: seg.station + '→' + seg.toStation,
         station: seg.station, toStation: seg.toStation,
         dep: core.dep, arr: core.arr, delayOn: 'alighting',
@@ -793,6 +819,7 @@
       chains.push(chain);
       legs.push({
         seg: seg, train: ttTrain, south: legSouth(seg), delay: delay, label: label,
+        isDeadhead: !!item.isDeadhead, dutyIndex: item.dutyIndex, dutyCount: dutyCount,
         handover: item.handover, handoverBefore: handoverBefore, chain: chain
       });
       crewSeen[seg.group + '\u0000' + seg.name] = true;
@@ -801,6 +828,7 @@
     });
     return {
       mode: 'train', trainNo: no, train: ttTrain, legs: legs, chains: chains,
+      dutyCount: dutyCount, deadheadCount: deadheadCount,
       warnings: warnings,
       noTimetable: ttTrain ? [] : [no],
       matchNote: state.trainMatchNote || '',
@@ -872,7 +900,8 @@
     return {
       name: seg.name, group: seg.group,
       label: crew.labels[seg.group + '\u0000' + seg.name] || '',
-      trainNo: no, delay: item.delay,
+      trainNo: no, rawTitle: seg.title, isDeadhead: !!rider.isDeadhead,
+      delay: item.delay,
       section: seg.station + '→' + seg.toStation,
       dep: core.dep, arr: core.arr,
       delayOn: rider.delayOn,
@@ -901,9 +930,13 @@
     if (!state.tt) { el.textContent = ''; return; }
     var m = state.tt.meta;
     var src = m.srcUpdateTime ? m.srcUpdateTime.replace('T', ' ').slice(0, 16) : '';
+    var fbCount = m.counts && m.counts.scheduleSFallback ? Number(m.counts.scheduleSFallback) : 0;
+    var tdxCount = m.counts && m.counts.tdx != null ? Number(m.counts.tdx) : (state.tt.trains.length - fbCount);
+    var countText = '車次 ' + state.tt.trains.length + ' 筆' +
+      (fbCount > 0 ? '（定期 ' + tdxCount + '＋班表補列 ' + fbCount + '）' : '');
     el.textContent = '時刻表有效期 ' + m.effectiveDate + ' ～ ' + m.expireDate +
       (src ? '｜資料時間 ' + src : '') +
-      '｜站點 ' + corridorStations().length + ' 站（基隆～枋寮）／車次 ' + state.tt.trains.length + ' 筆';
+      '｜站點 ' + corridorStations().length + ' 站（基隆～枋寮）／' + countText;
   }
 
   function setWarn(lines, isError) {
@@ -920,10 +953,20 @@
 
   function setStats(trains, crew, short) {
     var label = q('#statTrainsLabel');
-    if (label) label.textContent = state.mode === 'train' ? '值乘腿' : '受影響車次';
+    if (label) label.textContent = state.mode === 'train' ? '乘務區段' : '受影響車次';
     q('#statTrains').textContent = trains;
     q('#statCrew').textContent = crew;
     q('#statShort').textContent = short;
+  }
+
+  function renderTableHead(mode) {
+    var head = q('#trainHead');
+    if (!head) return;
+    if (mode === 'train') {
+      head.innerHTML = '<tr><th>車次</th><th>車種</th><th>方向</th><th>乘車區間</th><th>開車</th><th>抵達</th><th>延誤</th><th>車長</th><th>狀態</th></tr>';
+    } else {
+      head.innerHTML = '<tr><th>車次</th><th>車種</th><th>方向</th><th>起訖</th><th>進入</th><th>離開</th><th>延誤</th><th>車長</th><th>狀態</th></tr>';
+    }
   }
 
   function statusBadge(item) {
@@ -944,6 +987,7 @@
     var body = q('#trainBody');
     var summary = q('#trainSummary');
     if (res && res.mode === 'train') { renderTrainLegs(res); return; }
+    renderTableHead('section');
     if (summary) { summary.hidden = true; summary.innerHTML = ''; }
     q('#trainCardTitle').textContent = '▌車次（依進入區間時間排序）';
     if (!res || !res.trains.length) {
@@ -958,8 +1002,9 @@
       var t = item.train;
       rows.push('<tr>' +
         '<td class="c-no"><b>' + esc(t.no) + '</b>' +
-        (t.extraTrain ? ' <span class="badge muted">加班</span>' : '') + '</td>' +
-        '<td>' + esc(shortType(t.type)) + '</td>' +
+        (t.extraTrain ? ' <span class="badge muted">加班</span>' : '') +
+        (t.source === 'schedule_s' ? ' <span class="badge muted" title="非定期列車，時刻取自 Schedule_S 班表">班表</span>' : '') + '</td>' +
+        '<td>' + esc(shortType(t.type) || '—') + '</td>' +
         '<td>' + (item.tv.south ? '逆向' : '順向') + '</td>' +
         '<td>' + esc(stopName(t.stops[0][0]) + '→' + stopName(t.stops[t.stops.length - 1][0])) + '</td>' +
         '<td>' + timeCell(item.tv.enter, item.tv.enterStop, item.tv.approx.enter) + '</td>' +
@@ -976,16 +1021,17 @@
     q('#btnPrint').disabled = false;
   }
 
-  // 指定車次：列車摘要＋值乘腿＋交接列
+  // 指定車次：列車摘要＋值乘區段（含交班列）＋便乘人員（獨立區分，不參與交班）
   function renderTrainLegs(res) {
     var body = q('#trainBody');
     var summary = q('#trainSummary');
-    q('#trainCardTitle').textContent = '▌指定車次與值乘腿';
+    renderTableHead('train');
+    q('#trainCardTitle').textContent = '▌指定車次乘務明細';
     if (!res || !res.legs.length) {
       summary.hidden = true;
       summary.innerHTML = '';
       body.innerHTML = '<tr class="placeholder"><td colspan="9">' +
-        (res ? '今日沒有這個車次的值乘資料。' : '請設定條件後按「查詢」。') + '</td></tr>';
+        (res ? '今日沒有這個車次的乘務資料。' : '請設定條件後按「查詢」。') + '</td></tr>';
       q('#btnCsv').disabled = true;
       q('#btnPrint').disabled = true;
       return;
@@ -993,37 +1039,61 @@
     var t = res.train;
     var first = res.legs[0].seg;
     var last = res.legs[res.legs.length - 1].seg;
-    var type = t ? shortType(t.type) : '—';
+    var type = (t && shortType(t.type)) || CORE.inferScheduleSTrainType(res.trainNo) || '—';
     var dir = legsDirLabel(res.legs);
     var run = t
       ? stopName(t.stops[0][0]) + '→' + stopName(t.stops[t.stops.length - 1][0])
       : first.station + '→' + last.toStation;
     var ttTimes = t
-      ? '時刻表 ' + fmtMin(t.stops[0][2]) + '→' + fmtMin(t.stops[t.stops.length - 1][1])
-      : '時刻表查無此車次，使用班表時間（車種／方向僅供參考）';
+      ? (t.source === 'schedule_s'
+          ? '時刻來源：Schedule_S 班表 ' + fmtMin(t.stops[0][2]) + '→' + fmtMin(t.stops[t.stops.length - 1][1])
+          : '定期時刻表 ' + fmtMin(t.stops[0][2]) + '→' + fmtMin(t.stops[t.stops.length - 1][1]))
+      : '時刻表查無此車次，改用班表時間（車種／方向僅供參考）';
+    var dutyPart;
+    if (res.dutyCount > 0 && res.deadheadCount > 0) {
+      dutyPart = '值乘 ' + res.dutyCount + ' 段｜便乘 ' + res.deadheadCount + ' 人';
+    } else if (res.dutyCount > 0) {
+      dutyPart = '值乘 ' + res.dutyCount + ' 段';
+    } else {
+      dutyPart = '本班無值乘（僅便乘 ' + res.deadheadCount + ' 人）';
+    }
     summary.innerHTML = '<div class="train-summary-main"><b>' + esc(res.trainNo) + '</b>' +
       '<span class="badge ok">' + esc(type) + '</span>' +
       '<span class="badge muted">' + esc(dir) + '</span>' +
       '<span class="train-run">' + esc(run) + '</span></div>' +
-      '<div class="train-summary-sub">值乘腿 ' + res.legs.length + ' 段｜' + esc(ttTimes) +
+      '<div class="train-summary-sub">' + esc(dutyPart) + '｜' + esc(ttTimes) +
       '｜整趟延誤 +' + Number(res.legs[0].delay || 0) + ' 分</div>';
     summary.hidden = false;
 
     var rows = [];
+    var deadheadSepShown = false;
     res.legs.forEach(function (leg, i) {
       var seg = leg.seg;
-      var isFirst = i === 0;
-      var isLast = i === res.legs.length - 1;
+      if (leg.isDeadhead && res.dutyCount > 0 && !deadheadSepShown) {
+        deadheadSepShown = true;
+        rows.push('<tr class="deadhead-sep"><td colspan="9">便乘人員（搭車前往他站，非本列車值乘車長，不參與交班）</td></tr>');
+      }
       var status;
-      if (isFirst) status = '<span class="badge ok">起班</span>';
-      else if (leg.handoverBefore && leg.handoverBefore.sameCrew) status = '<span class="badge muted">續乘</span>';
-      else status = '<span class="badge warn">接班</span>';
-      if (isLast) status += ' <span class="badge muted">末腿</span>';
-      var delayHtml = isFirst
+      var trainBadge = '';
+      if (leg.isDeadhead) {
+        trainBadge = ' <span class="badge deadhead" title="便乘：搭車前往他站，非值乘">便乘</span>';
+        status = '<span class="badge deadhead" title="搭車前往他站，非本列車值乘車長">便乘（搭車）</span>';
+      } else {
+        if (res.dutyCount > 1) {
+          trainBadge = ' <span class="badge muted">第 ' + (leg.dutyIndex + 1) + ' 段</span>';
+          if (leg.dutyIndex === 0) status = '<span class="badge ok">起班</span>';
+          else if (leg.handoverBefore && leg.handoverBefore.sameCrew) status = '<span class="badge muted">續乘</span>';
+          else status = '<span class="badge warn">接班</span>';
+          if (leg.dutyIndex === res.dutyCount - 1) status += ' <span class="badge muted">末段</span>';
+        } else {
+          status = '<span class="badge ok">值乘</span>';
+        }
+      }
+      var delayHtml = i === 0
         ? delayCell(res.trainNo, leg.delay)
         : (leg.delay > 0 ? '+' + leg.delay : '<span class="muted">＋0</span>');
-      rows.push('<tr class="leg-row" data-leg="' + i + '">' +
-        '<td class="c-no"><b>' + esc(res.trainNo) + '</b> <span class="badge muted">第 ' + (i + 1) + ' 腿</span></td>' +
+      rows.push('<tr class="leg-row' + (leg.isDeadhead ? ' deadhead-row' : '') + '" data-leg="' + i + '">' +
+        '<td class="c-no"><b>' + esc(res.trainNo) + '</b>' + trainBadge + '</td>' +
         '<td>' + esc(type) + '</td>' +
         '<td>' + esc(dirLabel(leg.south)) + '</td>' +
         '<td>' + esc(seg.station + '→' + seg.toStation) + '</td>' +
@@ -1036,15 +1106,16 @@
           (leg.label ? ' <span class="badge muted">班別 ' + esc(leg.label) + '</span>' : '') + '</td>' +
         '<td>' + status + '</td>' +
         '</tr>');
-      if (!isLast) {
+      if (!leg.isDeadhead && leg.handover) {
         var h = leg.handover;
+        var nextLeg = res.legs[i + 1];
         var text;
         if (h.sameCrew) text = '同一車長續乘（' + seg.name + '）';
-        else if (!h.sameStation) text = '⚠ 交接站不一致：' + seg.toStation + ' → ' + res.legs[i + 1].seg.station + '，需人工確認';
-        else if (h.gapMin < 0) text = '⚠ 兩腿時間重疊 ' + Math.abs(h.gapMin) + ' 分，需人工確認';
-        else if (h.gapMin > 60) text = '⚠ 兩腿間隔 ' + h.gapMin + ' 分，可能不是同一趟';
-        else text = '↳ ' + seg.toStation + ' ' + fmtMin(leg.chain.arr) + '／' + fmtMin(res.legs[i + 1].chain.dep) +
-          ' 交班：' + seg.group + '/' + seg.name + ' → ' + res.legs[i + 1].seg.group + '/' + res.legs[i + 1].seg.name + '（接班）';
+        else if (!h.sameStation) text = '⚠ 交接站未銜接：' + seg.toStation + ' → ' + nextLeg.seg.station + '（中段可能由他班值乘，請人工確認）';
+        else if (h.gapMin < 0) text = '⚠ 前後區段時間重疊 ' + Math.abs(h.gapMin) + ' 分，需人工確認';
+        else if (h.gapMin > 60) text = '⚠ 前後區段間隔 ' + h.gapMin + ' 分，可能非同一趟列車';
+        else text = '↳ ' + seg.toStation + ' ' + fmtMin(leg.chain.arr) + '／' + fmtMin(nextLeg.chain.dep) +
+          ' 交班：' + seg.group + '/' + seg.name + ' → ' + nextLeg.seg.group + '/' + nextLeg.seg.name + '（接班）';
         rows.push('<tr class="handover-row"><td colspan="9">' + esc(text) + '</td></tr>');
       }
     });
@@ -1090,6 +1161,9 @@
     // 這裡理論上不會收到空陣列；保險起見回空字串（不顯示「無」）
     if (!riders.length) return '';
     return riders.map(function (r) {
+      var roleTag = r.isDeadhead
+        ? '<span class="badge deadhead" title="便乘：搭車前往他站，非本列車值乘車長">便乘</span>'
+        : '';
       var tag;
       if (r.unknownStation) tag = '<span class="badge muted" title="班表站名對不到時刻表站碼">需人工確認</span>';
       else if (!r.affected) tag = '<span class="badge muted" title="在事故區間前已下車">未受影響</span>';
@@ -1104,7 +1178,7 @@
       } else {
         namePart = esc(r.seg.name) + '（' + esc(r.seg.group) + '）';
       }
-      return '<div class="crew-row">' + namePart + tag + '</div>';
+      return '<div class="crew-row">' + namePart + roleTag + tag + '</div>';
     }).join('');
   }
 
@@ -1187,6 +1261,13 @@
     computeAndRender();
   }
 
+  function trainNoBadgeHtml(title, isDeadheadFlag) {
+    var dh = isDeadheadFlag != null ? !!isDeadheadFlag : CORE.isDeadheadTrain(title);
+    var displayNo = dh ? CORE.normalizeTrainNo(title) : String(title || '');
+    return '<span class="chain-no">' + esc(displayNo) + '</span>' +
+      (dh ? ' <span class="badge deadhead" title="便乘：搭車前往他站，非值乘">便乘</span>' : '');
+  }
+
   function renderChains() {
     var res = state.results;
     var box = q('#chainBox');
@@ -1210,17 +1291,17 @@
     }
     var html = [];
     if (isTrain) {
-      html.push('<p class="chain-note">依值乘腿順序；每塊＝該腿車長＋他的下一個班。整趟延誤 +' +
-        Number(chains[0].delay || 0) + ' 分。</p>');
+      html.push('<p class="chain-note">依乘務順序排列，列出各段車長及下一班銜接情形（整趟延誤 +' +
+        Number(chains[0].delay || 0) + ' 分）。</p>');
     }
     var prev = null;
     chains.forEach(function (c) {
-      if (isTrain && c.handoverBefore && prev && prev.legIndex === c.legIndex - 1) {
+      if (isTrain && !c.isDeadhead && c.handoverBefore && prev && !prev.isDeadhead && prev.dutyIndex === c.dutyIndex - 1) {
         html.push(renderChainHandover(prev, c));
       }
       var rows = [];
       rows.push('<div class="chain-row">' +
-        '<span class="chain-no">' + esc(c.trainNo) + '</span> ' +
+        trainNoBadgeHtml(c.rawTitle || c.trainNo, c.isDeadhead) + ' ' +
         '<span class="chain-sec">' + esc(c.section) + '</span> ' +
         '<span class="chain-time">' + esc(fmtMin(c.dep) + '→' + fmtMin(c.arr)) + '</span>' +
         (c.delay > 0
@@ -1238,20 +1319,20 @@
           '</div>');
       } else if (n.kind === 'samecontinue') {
         rows.push('<div class="chain-row sub">' +
-          '<span class="chain-no">' + esc(c.nextSeg.title) + '</span> ' +
+          trainNoBadgeHtml(c.nextSeg.title) + ' ' +
           '<span class="chain-sec">同一車次續開</span>' +
           '<span class="chain-delay">延誤直接帶入（+' + c.delay + '）</span>' +
           '</div>');
       } else if (n.kind === 'crossnight') {
         rows.push('<div class="chain-row sub">' +
-          '<span class="chain-no">' + esc(c.nextSeg.title) + '</span> ' +
+          trainNoBadgeHtml(c.nextSeg.title) + ' ' +
           '<span class="chain-sec">' + esc(c.nextSeg.station + '→' + c.nextSeg.toStation) + '</span> ' +
           '<span class="chain-time">' + esc(fmtMin(c.nextSeg.dep) + '→' + fmtMin(c.nextSeg.arr)) + '</span>' +
           '<span class="badge muted">跨日，需人工確認</span>' +
           '</div>');
       } else if (n.kind === 'difstation') {
         rows.push('<div class="chain-row sub">' +
-          '<span class="chain-no">' + esc(c.nextSeg.title) + '</span> ' +
+          trainNoBadgeHtml(c.nextSeg.title) + ' ' +
           '<span class="chain-sec">' + esc(n.detail) + '</span>' +
           '<span class="badge muted">需人工確認</span>' +
           '</div>');
@@ -1261,7 +1342,7 @@
         else if (n.status === 'short') badge = '<span class="badge warn">⚠ 不足</span>';
         else badge = '<span class="badge ok">正常</span>';
         rows.push('<div class="chain-row sub' + (n.status === 'missed' ? ' miss' : n.status === 'short' ? ' warn' : '') + '">' +
-          '<span class="chain-no">' + esc(c.nextSeg.title) + '</span> ' +
+          trainNoBadgeHtml(c.nextSeg.title) + ' ' +
           '<span class="chain-sec">' + esc(c.nextSeg.station + '→' + c.nextSeg.toStation) + '</span> ' +
           '<span class="chain-time">' + esc(fmtMin(c.nextSeg.dep) + '→' + fmtMin(c.nextSeg.arr)) +
           (n.delayNext > 0 ? '（已含自身延誤 +' + n.delayNext + '）' : '') + '</span>' +
@@ -1269,10 +1350,15 @@
           (n.status === 'ok' ? '' : '（' + (n.buffer < 0 ? '負值' : '< ' + state.buffer) + '）') + '</span> ' + badge +
           '</div>');
       }
+      var segBadge = '';
+      if (isTrain) {
+        if (c.isDeadhead) segBadge = ' <span class="badge deadhead">便乘</span>';
+        else if (c.dutyCount > 1) segBadge = '<span class="chain-label">第 ' + (c.dutyIndex + 1) + ' 段</span>';
+        else segBadge = '<span class="chain-label">值乘</span>';
+      }
       html.push('<div class="chain-block" data-group="' + esc(c.group) + '" data-name="' + esc(c.name) +
         '" data-train="' + esc(c.trainNo) + '" data-leg="' + (isTrain ? c.legIndex : '') + '">' +
-        '<div class="chain-head">' + esc(c.name) + '（' + esc(c.group) + '）' +
-        (isTrain ? '<span class="chain-label">第 ' + (c.legIndex + 1) + ' 腿</span>' : '') +
+        '<div class="chain-head">' + esc(c.name) + '（' + esc(c.group) + '）' + segBadge +
         (c.label ? '<span class="chain-label">班別 ' + esc(c.label) + '</span>' : '') + '</div>' +
         rows.join('') + '</div>');
       prev = c;
@@ -1280,7 +1366,7 @@
     box.innerHTML = html.join('');
   }
 
-  // 指定車次：兩腿之間的交接提示
+  // 指定車次：兩值乘區段之間的交班提示
   function renderChainHandover(prev, cur) {
     var h = cur.handoverBefore;
     var cls = 'chain-handover';
@@ -1289,13 +1375,13 @@
       text = '↳ 同一車長續乘（' + cur.name + '）';
     } else if (!h.sameStation) {
       cls += ' warn';
-      text = '⚠ 交接站不一致：' + prev.toStation + ' → ' + cur.station + '，需人工確認';
+      text = '⚠ 交接站未銜接：' + prev.toStation + ' → ' + cur.station + '（中段可能由他班值乘，請人工確認）';
     } else if (h.gapMin < 0) {
       cls += ' warn';
-      text = '⚠ 兩腿時間重疊 ' + Math.abs(h.gapMin) + ' 分，需人工確認';
+      text = '⚠ 前後區段時間重疊 ' + Math.abs(h.gapMin) + ' 分，需人工確認';
     } else if (h.gapMin > 60) {
       cls += ' warn';
-      text = '⚠ 兩腿間隔 ' + h.gapMin + ' 分，可能不是同一趟';
+      text = '⚠ 前後區段間隔 ' + h.gapMin + ' 分，可能非同一趟列車';
     } else {
       text = '↳ ' + prev.toStation + ' ' + fmtMin(prev.arr) + '／' + fmtMin(cur.dep) + ' 交班：' +
         prev.group + '/' + prev.name + ' → ' + cur.group + '/' + cur.name + '（接班）';
@@ -1348,11 +1434,12 @@
     lines.push('受影響列車 ' + state.today.replace(/-/g, '/') + '　' +
       stopName(state.from) + '→' + stopName(state.to) + '　' + state.timeFrom + '-' + state.timeTo +
       '　緩衝時間 ' + state.buffer + ' 分');
-    lines.push(['車次', '車種', '方向', '起訖', '進入', '離開', '延誤(分)', '值乘車長', '狀態'].join(','));
+    lines.push(['車次', '車種', '方向', '起訖', '進入', '離開', '延誤(分)', '車長', '狀態'].join(','));
     res.trains.forEach(function (item) {
       var t = item.train;
       var crew = item.riders.map(function (r) {
         return r.seg.name + '(' + r.seg.group + ')' +
+          (r.isDeadhead ? '[便乘]' : '') +
           (r.unknownStation ? '[需人工確認]' : !r.affected ? '[未受影響]' :
             r.delayOn === 'boarding' ? '[上車延誤]' : '[受影響]');
       }).join(' ');
@@ -1375,32 +1462,35 @@
     downloadCsv(lines, 'affected_' + state.today.replace(/-/g, '') + '.csv');
   }
 
-  // 指定車次 CSV：值乘腿＋每位車長的下一班（完整影響鏈）
+  // 指定車次 CSV：乘務區段＋每位車長的下一班（完整影響鏈）
   function exportTrainCsv(res) {
     if (!res.legs.length) return;
     var t = res.train;
-    var dir = legsDirLabel(res.legs);
     var run = t
       ? stopName(t.stops[0][0]) + '→' + stopName(t.stops[t.stops.length - 1][0])
       : res.legs[0].seg.station + '→' + res.legs[res.legs.length - 1].seg.toStation;
     var lines = [];
     lines.push('指定車次 ' + state.today.replace(/-/g, '/') + '　' + res.trainNo + '　' + run +
       '　整趟延誤 +' + Number(res.legs[0].delay || 0) + ' 分　緩衝時間 ' + state.buffer + ' 分');
-    lines.push(['腿序', '車次', '車種', '方向', '起訖', '開車', '抵達', '延誤(分)', '值乘車長', '狀態'].join(','));
-    res.legs.forEach(function (leg, i) {
+    lines.push(['段序', '車次', '車種', '方向', '乘車區間', '開車', '抵達', '延誤(分)', '車長', '狀態'].join(','));
+    res.legs.forEach(function (leg) {
       var seg = leg.seg;
-      var status = i === 0 ? '起班'
-        : leg.handoverBefore && leg.handoverBefore.sameCrew ? '續乘'
-        : i === res.legs.length - 1 ? '接班（末腿）' : '接班';
+      var seqText = leg.isDeadhead ? '便乘' : String(leg.dutyIndex + 1);
+      var status;
+      if (leg.isDeadhead) status = '便乘（搭車）';
+      else if (res.dutyCount === 1) status = '值乘';
+      else if (leg.dutyIndex === 0) status = '起班';
+      else if (leg.handoverBefore && leg.handoverBefore.sameCrew) status = leg.dutyIndex === res.dutyCount - 1 ? '續乘（末段）' : '續乘';
+      else status = leg.dutyIndex === res.dutyCount - 1 ? '接班（末段）' : '接班';
       lines.push([
-        String(i + 1), res.trainNo, t ? shortType(t.type) : '', dirLabel(leg.south),
+        seqText, res.trainNo, (t && shortType(t.type)) || CORE.inferScheduleSTrainType(res.trainNo) || '', dirLabel(leg.south),
         seg.station + '→' + seg.toStation,
         fmtMin(leg.chain.dep), fmtMin(leg.chain.arr), leg.delay,
         seg.name + '(' + seg.group + ')' + (leg.label ? ' 班別 ' + leg.label : ''), status
       ].map(csvCell).join(','));
     });
     lines.push('');
-    lines.push('影響鏈（依值乘腿順序）');
+    lines.push('影響鏈（依乘務順序）');
     appendChainCsv(lines, res);
     if (res.noTimetable.length) {
       lines.push('');
@@ -1413,10 +1503,17 @@
   function appendChainCsv(lines, res) {
     var isTrain = res.mode === 'train';
     res.chains.forEach(function (c) {
-      lines.push([c.name + '(' + c.group + ')', c.label ? '班別 ' + c.label : '', c.trainNo,
+      var tag = '';
+      if (isTrain) {
+        tag = c.isDeadhead ? '便乘' : (c.dutyCount > 1 ? '第 ' + (c.dutyIndex + 1) + ' 段' : '值乘');
+      } else if (c.isDeadhead) {
+        tag = '便乘';
+      }
+      lines.push([c.name + '(' + c.group + ')', c.label ? '班別 ' + c.label : '',
+        c.trainNo + (c.isDeadhead ? '（便乘）' : ''),
         c.section, fmtMin(c.dep) + '-' + fmtMin(c.arr),
         c.delay > 0 ? '+' + c.delay + ' → ' + fmtMin(c.delayOn === 'boarding' ? c.dep + c.delay : c.arrNew) : '＋0',
-        isTrain ? '第 ' + (c.legIndex + 1) + ' 腿' : ''
+        tag
       ].map(csvCell).join(','));
       var n = c.next;
       if (n.kind === 'lasttrain') {
@@ -1496,6 +1593,7 @@
     q('#chainBox').innerHTML = '<p class="placeholder">請設定條件後按「查詢」。</p>';
     q('#trainSummary').hidden = true;
     q('#trainSummary').innerHTML = '';
+    renderTableHead('section');
     q('#trainCardTitle').textContent = '▌車次（依進入區間時間排序）';
     q('#btnCsv').disabled = true;
     q('#btnPrint').disabled = true;
@@ -1607,8 +1705,9 @@
         q('#chainBox').innerHTML = '<p class="placeholder">請設定條件後按「查詢」。</p>';
         q('#trainSummary').hidden = true;
         q('#trainSummary').innerHTML = '';
+        renderTableHead(state.mode);
         q('#trainCardTitle').textContent = state.mode === 'train'
-          ? '▌指定車次與值乘腿' : '▌車次（依進入區間時間排序）';
+          ? '▌指定車次乘務明細' : '▌車次（依進入區間時間排序）';
         q('#btnCsv').disabled = true;
         q('#btnPrint').disabled = true;
         if (state.mode === 'train') q('#trainNo').focus();

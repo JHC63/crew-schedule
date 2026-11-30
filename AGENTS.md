@@ -74,10 +74,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test\build-api-test.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\test\build-preview.ps1
 & 'C:\Program Files\Google\Chrome\Application\chrome.exe' --headless=new --disable-gpu --allow-file-access-from-files --window-size=500,900 --virtual-time-budget=45000 --dump-dom "file:///C:/Users/User/Documents/預設專案/test/_preview.html#test"
 
-# 5. 受影響列車：純邏輯測試（126 項）；全過輸出 AFF CORE ALL PASSED
+# 5. 受影響列車：純邏輯測試（152 項）；全過輸出 AFF CORE ALL PASSED
 node test\run-affected.js
 
-# 6. 受影響列車：頁面測試（64 項；組頁＋headless Chrome）；檢查 <title>AFF PAGE ALL PASSED</title>
+# 6. 受影響列車：頁面測試（74 項；組頁＋headless Chrome）；檢查 <title>AFF PAGE ALL PASSED</title>
 node test\run-affected-page.js
 
 # 7. 受影響列車：重產時刻表（改了 CSV／補了 overrides 之後）
@@ -177,20 +177,24 @@ cmd /c "node tools\build-timetable.js --csv `"C:\Users\User\Documents\佳合資�
 - **全車無受影響車長 → 整列不列（2026/11/27）**：某車經過區間＋時段，但車上沒有任何受影響車長
   （且無「需人工確認」）→ 該車**完全不列**，不顯示「（無）」——例：554 的車長只便乘潮州→屏東，
   彰化–嘉義與他無關且無後續值乘。時間不一致警告也只對列出的車次檢查。
-- **指定車次方向（2026/11/27）**：每條值乘腿用**該腿**上下車站序判方向（`legSouth`），
-  多腿不同向時摘要顯示「多方向」，站名對不到顯示「—」。
+- **指定車次方向（2026/11/27）**：每個乘務區段用**該段**上下車站序判方向（`legSouth`），
+  多段不同向時摘要顯示「多方向」，站名對不到顯示「—」。
 - **兩種查詢方式（2026/11/26）**：表單上方 radio 切換「起訖區間／指定車次」，換模式清空上一次結果。
   - 起訖站是**自刻 combobox**（點一下列全部 131 站、打字過濾、站碼可搜、「台北」找得到「臺北」；
     邏輯在 core `filterStations`/`resolveStation`）。方向值 `both`/`forward`（順向＝北上）/`reverse`（逆向＝南下），
     舊情境 `north`/`south` 載入時自動遷移。
-  - **指定車次**（`computeTrainResults`＋core `resolveTrainNo`/`orderLegs`）：整趟延誤 D 分＝所有值乘腿
-    一起延後；值乘腿依 `startMs` 排序（CSV 列序不是行駛順序）；每位車長只追下一個班一層（完整影響鏈），
-    腿間顯示交接列（交接站不一致／重疊／間隔 >60 分 → ⚠）。輸入 `115` 今日只有 `115A` → 自動對到；
-    `115A`/`115B` 並存 → 回「請輸入完整車次」；有 A/B 後綴查無 → 不退回基數。
-- **母體**＝當日班表出現的車次（正規化後）∩ timetable.json——沒車長值乘的車次不列。
-- **車次正規化**（與 `tools/build-timetable.js` 同規則）：去「便」後綴、去括號附註（`3148(3146)`→3148）；
-  **A/B 後綴（115A 等）是折返續開腿，不可自動退基數**（基數車是反方向／另一班），一律進
-  `tools/reports/unmatched.txt` 人工補（`tools/timetable-overrides.json`）。
+  - **指定車次**（`computeTrainResults`＋core `resolveTrainNo`/`orderLegs`）：整趟延誤 D 分＝所有乘務區段
+    一起延後；值乘區段與便乘人員（車次後綴 `便`，搭車而非值乘）分開排列——值乘區段依 `startMs` 排序並
+    顯示交班列（交接站未銜接／重疊／間隔 >60 分 → ⚠），便乘人員獨立列於其後並標「便乘（搭車）」、
+    不參與交班判定，但仍各自追下一個班一層（完整影響鏈）。輸入 `115` 今日只有 `115A` → 自動對到；
+    `115A`/`115B` 並存 → 回「請輸入完整車次」；有 A/B 後綴查無 → 不退回基數。UI 一律用「乘務區段／第 N 段／末段」，不用「腿」。
+- **時刻表優先序（2026/11/30）**：**TDX 定期時刻表 ＞ `timetable-overrides.json` ＞ 工作表 `Schedule_S`**。
+  迴送車（`+A`/`+B` 後綴，不可退基數）與貨車（`7201`/`7202`/`7801`/`7802` 等）不在定期表，
+  `build-timetable.js` 與前端 `CORE.buildTrainFromSegments` 都會自動以 `Schedule_S` 班表起訖／交接站合成時刻
+  （`source: 'schedule_s'`、車種推估 `迴送`／`貨車`），僅站碼無法對應或時間序異常才入 `unmatched.txt`／警告。
+- **便乘標示（2026/11/30）**：車次後綴 `便` 代表車長搭車前往他站（非值乘）；正規化時去 `便` 以對齊實體車次，
+  並由 `CORE.isDeadheadTrain` 保留便乘標記，在起訖表、指定車次、影響鏈（本班與下一班）及 CSV 皆標示「便乘」。
+- **車次正規化**（與 `tools/build-timetable.js` 同規則）：去「便」後綴、去括號附註（`3148(3146)`→3148）；A/B 保留。
 - **時間一律「營運日 00:00 起算分鐘數」，跨夜 >1440**（timetable.json 與班表 segments 皆如此；
   頁面以 `minOfDay(ms)` 對齊台北當日 00:00）。
 - **純邏輯在 `docs/affected-core.js`**（掛 `window.AFFECTED_CORE`，Node 可 `require`）——

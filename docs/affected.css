@@ -266,7 +266,7 @@ table.grid td.num, table.grid th.num { text-align: right; }
 table.grid .placeholder { color: var(--muted); padding: 16px 10px; white-space: normal; }
 table.grid td.c-no b { font-size: 16px; }
 
-/* ---------- 指定車次：列車摘要／值乘腿 ---------- */
+/* ---------- 指定車次：列車摘要／乘務區段 ---------- */
 .train-summary {
   margin: 0 0 12px;
   padding: 10px 14px;
@@ -288,6 +288,15 @@ table.grid tr.handover-row td {
   border-bottom: 1px dashed var(--line);
 }
 table.grid tr.handover-row td b { color: var(--ink-2); }
+table.grid tr.deadhead-sep td {
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d4ed8;
+  background: var(--blue-soft);
+  border-top: 1px solid #cfe0ff;
+  border-bottom: 1px solid #cfe0ff;
+}
 
 /* ---------- 延誤欄 ---------- */
 .delay-wrap { display: inline-flex; align-items: center; gap: 7px; }
@@ -331,6 +340,7 @@ table.grid tr.handover-row td b { color: var(--ink-2); }
 .badge.muted { background: var(--line-soft); color: var(--muted); }
 .badge.warn { background: var(--amber-soft); color: #8a5c0d; }
 .badge.hot { background: var(--red-soft); color: #8c2f26; }
+.badge.deadhead { background: var(--blue-soft); color: #1d4ed8; }
 
 /* ---------- 影響鏈 ---------- */
 #chainBox .placeholder { color: var(--muted); margin: 4px 2px; font-size: 15px; }
