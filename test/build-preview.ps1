@@ -237,7 +237,7 @@ $preview = @'
       ok(q('#lookupHint').textContent.indexOf('2 位車長') >= 0, '多人輸入提示');
       submit();
       await wait(700);
-      ok(qa('#searchResults .gantt-row').length === 2, '多人查詢預設圖表');
+      ok(qa('#searchResults .vcol').length === 2, '多人查詢預設圖表');
       q('#searchResults [data-action="set-search-view"][data-view="list"]').click();
       await wait(200);
       ok(qa('#searchResults .staff-head').length === 2, '多人班表命中（切清單）');
@@ -385,7 +385,7 @@ $preview = @'
       ok(q('#nameBtn .chip-text').textContent === '設定姓名', '清除姓名');
       ok(!!q('.hero.is-empty'), '清除後顯示設定引導');
 
-      // ===== 查詢結果圖表（2 筆以上） =====
+      // ===== 查詢結果圖表（2 筆以上，垂直時間軸） =====
       q('.tab[data-nav="search"]').click();
       await wait(600);
       async function runLookup(text) {
@@ -400,51 +400,67 @@ $preview = @'
         var de = document.documentElement;
         ok(de.scrollWidth <= de.clientWidth + 1, label + '（無横向溢出 ' + de.scrollWidth + '/' + de.clientWidth + '）');
       }
+      // 垂直刻度間距檢查（相鄰刻度 ≥ 45px，避免文字擠在一起）
+      function tickGapOk() {
+        var tops = qa('#searchResults .vgutter-tick').map(function (el) {
+          return parseFloat(el.style.top);
+        }).sort(function (a, b) { return a - b; });
+        var minGap = 9999;
+        for (var gi = 1; gi < tops.length; gi++) {
+          minGap = Math.min(minGap, tops[gi] - tops[gi - 1]);
+        }
+        return tops.length >= 2 ? minGap : 9999;
+      }
 
       // 1. 單筆查詢：維持清單、沒有圖表切換
       await runLookup('小林');
       ok(qa('#searchResults .staff-head').length > 0, '單筆姓名查詢仍為清單');
       ok(!q('#searchResults .search-view-toggle'), '單筆查詢沒有圖表切換');
 
-      // 2. 多人查詢：預設圖表
+      // 2. 多人查詢：預設圖表（垂直：每人一欄）
       await runLookup('小林 李美華 陳大明');
       ok(!!q('#searchResults .search-view-toggle'), '多人查詢顯示圖表切換');
-      ok(qa('#searchResults .gantt-row').length === 3, '姓名圖表每人一列（' + qa('#searchResults .gantt-row').length + '）');
-      ok(qa('#searchResults .gantt-row.is-leave').length === 1, '放假整列淡藍保留');
+      ok(qa('#searchResults .vcol').length === 3, '姓名圖表每人一欄（' + qa('#searchResults .vcol').length + '）');
+      ok(qa('#searchResults .vcol-head').length === 3, '姓名圖表欄頭三人');
+      ok(qa('#searchResults .vcol.is-leave').length === 1, '放假整欄淡藍保留');
       ok(qa('#searchResults .gbar').length >= 9, '姓名圖表班別色塊（' + qa('#searchResults .gbar').length + '）');
-      ok(!!q('#searchResults .gantt-now'), '今天圖表有現在線');
-      ok(q('#searchResults .gantt-axis').textContent.indexOf('+1') >= 0, '跨夜軸標 +1');
+      ok(qa('#searchResults .gbar').filter(function (b) {
+        return (b.textContent || '').indexOf('→后里') >= 0;
+      }).length >= 1, '車次 bar 標示抵達站（→后里）');
+      ok(!!q('#searchResults .vnow'), '今天圖表有現在線');
+      ok(q('#searchResults .vgutter').textContent.indexOf('+1') >= 0, '跨夜軸標 +1');
+      ok(tickGapOk() >= 45, '垂直刻度間距 ' + Math.round(tickGapOk()) + 'px ≥ 45');
       noOverflow('多人姓名圖表');
-      var chartRow = q('#searchResults .gantt-row');
-      ok(chartRow.getAttribute('data-action') === 'open-staff-day' &&
-        chartRow.getAttribute('data-name') === '小林' &&
-        chartRow.getAttribute('data-group') === 'A' &&
-        chartRow.getAttribute('data-date') === '2026-11-18', '圖表列 data-action/name/group/date');
+      var chartCol = q('#searchResults .vcol');
+      ok(chartCol.getAttribute('data-action') === 'open-staff-day' &&
+        chartCol.getAttribute('data-name') === '小林' &&
+        chartCol.getAttribute('data-group') === 'A' &&
+        chartCol.getAttribute('data-date') === '2026-11-18', '圖表欄 data-action/name/group/date');
       var narrow = qa('#searchResults .gbar').filter(function (b) {
         return (b.getAttribute('title') || '').indexOf('2274便') >= 0;
       })[0];
       ok(!!narrow && !narrow.textContent, '太短的班只畫色塊（title 不會漏）');
-      chartRow.click();
+      chartCol.click();
       await wait(900);
-      ok(q('.detail-title') && q('.detail-title').textContent === '小林', '點姓名圖表列開當日班表');
+      ok(q('.detail-title') && q('.detail-title').textContent === '小林', '點姓名圖表欄開當日班表');
       q('[data-action="close-detail"]').click();
       await wait(700);
-      ok(qa('#searchResults .gantt-row').length === 3, '關閉詳情回到圖表');
+      ok(qa('#searchResults .vcol').length === 3, '關閉詳情回到圖表');
 
       // 2b. 圖表 ↔ 清單切換（不重新查詢）
       q('#searchResults [data-action="set-search-view"][data-view="list"]').click();
       await wait(200);
       ok(qa('#searchResults .staff-head').length === 3, '切清單後內容仍在');
-      ok(!q('#searchResults .gantt'), '清單模式沒有圖表');
+      ok(!q('#searchResults .vchart'), '清單模式沒有圖表');
       q('#searchResults [data-action="set-search-view"][data-view="chart"]').click();
       await wait(200);
-      ok(qa('#searchResults .gantt-row').length === 3, '切回圖表');
+      ok(qa('#searchResults .vcol').length === 3, '切回圖表');
 
-      // 2c. 查無車長：保留一列顯示查無
+      // 2c. 查無車長：保留一欄顯示查無（姓名在欄頭）
       await runLookup('小林 王小明');
-      ok(qa('#searchResults .gantt-row').length === 2, '查無車長仍保留一列');
-      ok(!!q('#searchResults .gantt-row.is-missing') &&
-        q('#searchResults .gantt-row.is-missing').textContent.indexOf('王小明') >= 0, '未找到車長顯示查無');
+      ok(qa('#searchResults .vcol').length === 2, '查無車長仍保留一欄');
+      ok(!!q('#searchResults .vcol.is-missing') &&
+        q('#searchResults .vcols-head .vcol-head.is-missing').textContent.indexOf('王小明') >= 0, '未找到車長顯示查無');
 
       // 2d. 精簡模式：先切精簡再查詢 → 圖表仍完整，清單只列車次
       q('[data-action="set-mode"][data-mode="simple"]').click();
@@ -464,29 +480,30 @@ $preview = @'
       await wait(200);
       await runLookup('小林 李美華 陳大明');
       ok(qa('#searchResults .chart-date-chips .chip').length === 3, '多天顯示日期 chips');
-      ok(qa('#searchResults .gantt-row').length === 3, '多天圖表先看第一天');
+      ok(qa('#searchResults .vcol').length === 3, '多天圖表先看第一天');
       var chip20 = qa('#searchResults .chart-date-chips .chip').filter(function (c) {
         return c.getAttribute('data-date') === '2026-11-20';
       })[0];
       chip20.click();
       await wait(200);
-      ok(!!q('#searchResults .gantt-row.is-leave') &&
-        q('#searchResults .gantt-row.is-leave .glabel').textContent.indexOf('小林') >= 0, '切日期重繪（11/20 小林放假）');
+      ok(!!q('#searchResults .vcol.is-leave') &&
+        qa('#searchResults .vcol').indexOf(q('#searchResults .vcol.is-leave')) === 0 &&
+        q('#searchResults .vcols-head .vcol-head').textContent.indexOf('小林') >= 0, '切日期重繪（11/20 小林放假）');
       noOverflow('多天圖表');
       q('[data-action="set-days"][data-days="1"]').click();
       await wait(200);
 
-      // 4b. 無班表列：12/05 兩人都在週期外（index 無資料）
+      // 4b. 無班表欄：12/05 兩人都在週期外（index 無資料）
       var dateInput = q('[data-field="date"]');
       dateInput.value = '2026-12-05';
       dateInput.dispatchEvent(new Event('change', { bubbles: true }));
       await wait(250);
       await runLookup('小林 李美華');
-      ok(qa('#searchResults .gantt-row').length === 2, '無班表：仍保留兩列');
-      ok(qa('#searchResults .gantt-row.is-empty').length === 2, '無班表：兩列灰色');
-      ok(qa('#searchResults .gantt-row.is-empty .gband').filter(function (b) {
+      ok(qa('#searchResults .vcol').length === 2, '無班表：仍保留兩欄');
+      ok(qa('#searchResults .vcol.is-empty').length === 2, '無班表：兩欄灰色');
+      ok(qa('#searchResults .vcol.is-empty .vband').filter(function (b) {
         return b.textContent.indexOf('無班表') >= 0;
-      }).length === 2, '無班表列顯示文字');
+      }).length === 2, '無班表欄顯示文字');
       ok(qa('#searchResults .gbar').length === 0, '無班表：沒有色塊');
       noOverflow('無班表圖表');
       dateInput = q('[data-field="date"]');
@@ -497,7 +514,7 @@ $preview = @'
       // 3. 多車次：預設接力鏈
       await runLookup('3178 3257');
       ok(!!q('#searchResults .chain'), '多車次預設接力鏈');
-      ok(!q('#searchResults .gantt'), '接力鏈模式沒有時間帶');
+      ok(!q('#searchResults .vchart'), '接力鏈模式沒有時間帶');
       ok(qa('#searchResults .chain-leg').length === 2, '接力鏈兩段');
       ok(qa('#searchResults .chain-leg .train-badge').map(function (b) { return b.textContent; }).join(',') === '3178,3257', '接力鏈依時間排序');
       ok(!!q('#searchResults .chain-link.is-gap') &&
@@ -510,13 +527,17 @@ $preview = @'
       ok(q('#searchResults .chart-note').textContent.indexOf('僅顯示車長值乘段') >= 0, '接力鏈註明僅值乘段');
       noOverflow('接力鏈');
 
-      // 3b. 切時間帶
+      // 3b. 切時間帶（垂直：每車次一欄，欄頭含 →抵達站＋方向）
       q('#searchResults [data-action="set-train-view"][data-view="time"]').click();
       await wait(200);
-      ok(qa('#searchResults .gantt-row').length === 2, '時間帶每車次一列');
+      ok(qa('#searchResults .vcol').length === 2, '時間帶每車次一欄');
       ok(qa('#searchResults .gbar').length === 2, '時間帶值乘段');
-      var dirText = qa('#searchResults .gantt-row .glabel').map(function (l) { return l.textContent; }).join('|');
-      ok(dirText.indexOf('逆向') >= 0 && dirText.indexOf('順向') >= 0, '時間帶列標方向');
+      var headText = qa('#searchResults .vcol-head').map(function (l) { return l.textContent; }).join('|');
+      ok(headText.indexOf('逆向') >= 0 && headText.indexOf('順向') >= 0, '時間帶欄頭方向');
+      ok(headText.indexOf('→后里') >= 0 && headText.indexOf('→彰化') >= 0, '時間帶欄頭標抵達站');
+      var vbody = q('#searchResults .vbody');
+      ok(!!vbody && parseFloat(vbody.style.height) >= 280, '短班圖表最小高 ' + (vbody ? Math.round(parseFloat(vbody.style.height)) : 0) + 'px ≥ 280');
+      ok(tickGapOk() >= 45, '時間帶刻度間距 ' + Math.round(tickGapOk()) + 'px ≥ 45');
       var barEl = q('#searchResults .gbar[data-action="open-staff-day"]');
       ok(!!barEl && barEl.getAttribute('data-name') === '小林' &&
         barEl.getAttribute('data-date') === '2026-11-18', '時間帶 bar data-action/name/date');
@@ -576,7 +597,7 @@ $preview = @'
         q('#searchResults .chain-link.is-connect').textContent.indexOf('⚠') >= 0, '交接站不一致顯示警告');
       q('#searchResults [data-action="set-train-view"][data-view="time"]').click();
       await wait(200);
-      ok(qa('#searchResults .gantt-row').length === 3, '重疊情境時間帶三列');
+      ok(qa('#searchResults .vcol').length === 3, '重疊情境時間帶三欄');
 
       // 3f. 同車次雙腿重疊：時間帶分層顯示（紅框、不遮蓋）
       var craftedB = {
@@ -595,7 +616,7 @@ $preview = @'
       ok(qa('#searchResults .chain-leg').length === 2, '同車次重疊接力鏈兩段');
       q('#searchResults [data-action="set-train-view"][data-view="time"]').click();
       await wait(200);
-      ok(qa('#searchResults .gantt-row').length === 2, '同車次時間帶一列＋查無一列');
+      ok(qa('#searchResults .vcol').length === 2, '同車次時間帶一欄＋查無一欄');
       ok(qa('#searchResults .gbar').length === 2, '同車次兩個值乘段');
       ok(qa('#searchResults .gbar.is-overlap').length === 2, '重疊分層不遮蓋');
 
@@ -612,13 +633,14 @@ $preview = @'
       ok(!q('#searchResults .chain-warn'), 'A 後綴交接站一致（嘉義）無警告');
       q('#searchResults [data-action="set-train-view"][data-view="time"]').click();
       await wait(200);
-      var abLabel = qa('#searchResults .gantt-row .glabel').map(function (l) { return l.textContent; }).join('|');
-      ok(abLabel.indexOf('270A') >= 0 && abLabel.indexOf('逆向') >= 0 && abLabel.indexOf('順向') >= 0, 'A 後綴時間帶兩列各標方向');
+      var abLabel = qa('#searchResults .vcol-head').map(function (l) { return l.textContent; }).join('|');
+      ok(abLabel.indexOf('270A') >= 0 && abLabel.indexOf('逆向') >= 0 && abLabel.indexOf('順向') >= 0, 'A 後綴時間帶兩欄各標方向');
+      ok(abLabel.indexOf('→嘉義') >= 0 && abLabel.indexOf('→彰化') >= 0, 'A 後綴欄頭標抵達站');
       noOverflow('A 後綴時間帶');
       q('[data-action="set-search-date"][data-date="2026-11-18"]').click();
       await wait(250);
 
-      // 6. 同名不同群組：同名各一列，標籤帶群組（假回應：小林 A 組＋小林 B 組＋查無）
+      // 6. 同名不同群組：同名各一欄，標籤帶群組（假回應：小林 A 組＋小林 B 組＋查無）
       var craftedC = {
         mode: 'detail',
         days: [{
@@ -640,17 +662,17 @@ $preview = @'
       window.fetch = craftFetch(craftedC);
       await runLookup('小林 王小明');
       window.fetch = realFetch;
-      ok(qa('#searchResults .gantt-row').length === 3, '同名不同群組：三列（A/B/查無）');
-      var dupGroups = qa('#searchResults .gantt-row.is-work .glabel .tag-group').map(function (t) { return t.textContent; });
-      ok(dupGroups.join(',') === 'A,B', '同名列標籤帶群組 A/B');
-      var dupRows = qa('#searchResults .gantt-row.is-work');
-      ok(dupRows[0].getAttribute('data-group') === 'A' && dupRows[1].getAttribute('data-group') === 'B', '同名列 data-group 正確');
+      ok(qa('#searchResults .vcol').length === 3, '同名不同群組：三欄（A/B/查無）');
+      var dupGroups = qa('#searchResults .vcol-head .tag-group').map(function (t) { return t.textContent; });
+      ok(dupGroups.join(',') === 'A,B', '同名欄頭標籤帶群組 A/B');
+      var dupCols = qa('#searchResults .vcol.is-work');
+      ok(dupCols[0].getAttribute('data-group') === 'A' && dupCols[1].getAttribute('data-group') === 'B', '同名欄 data-group 正確');
       noOverflow('同名不同群組圖表');
 
       // 7. 空資料（姓名）：兩人都查無
       await runLookup('王小明 王小美');
-      ok(qa('#searchResults .gantt-row').length === 2, '空資料姓名：兩列查無');
-      ok(qa('#searchResults .gantt-row.is-missing').length === 2, '空資料姓名：全部標記查無');
+      ok(qa('#searchResults .vcol').length === 2, '空資料姓名：兩欄查無');
+      ok(qa('#searchResults .vcol.is-missing').length === 2, '空資料姓名：全部標記查無');
       ok(qa('#searchResults .gbar').length === 0, '空資料姓名：沒有色塊');
       noOverflow('空資料姓名圖表');
 
@@ -662,11 +684,11 @@ $preview = @'
         q('#searchResults .chart-note').textContent.indexOf('9998') >= 0, '空資料車次：兩筆都列入未命中');
       q('#searchResults [data-action="set-train-view"][data-view="time"]').click();
       await wait(200);
-      ok(qa('#searchResults .gantt-row.is-missing').length === 2, '空資料車次：時間帶兩列查無');
+      ok(qa('#searchResults .vcol.is-missing').length === 2, '空資料車次：時間帶兩欄查無');
       ok(qa('#searchResults .gbar').length === 0, '空資料車次：沒有色塊');
       noOverflow('空資料車次時間帶');
 
-      // 9. 跨夜負時間：bar 起點在前一天（<0），軸最左延伸標 -1、bar 不消失
+      // 9. 跨夜負時間：bar 起點在前一天（<0），軸最上延伸標 -1、bar 不消失
       var craftedD = {
         mode: 'detail',
         days: [{
@@ -696,11 +718,11 @@ $preview = @'
       await runLookup('小林 王小明');
       window.fetch = realFetch;
       ok(qa('#searchResults .gbar').length === 3, '負時間：三個色塊（含前一天報到）');
-      ok(q('#searchResults .gantt-axis').textContent.indexOf('-1') >= 0, '負時間：軸標 -1');
+      ok(q('#searchResults .vgutter').textContent.indexOf('-1') >= 0, '負時間：軸標 -1');
       var negBar = qa('#searchResults .gbar').filter(function (b) {
         return (b.getAttribute('title') || '').indexOf('23:20') >= 0;
       })[0];
-      ok(!!negBar && parseFloat(negBar.style.left) >= 0 && parseFloat(negBar.style.width) > 0, '負時間：前一天 bar 未消失');
+      ok(!!negBar && parseFloat(negBar.style.top) >= 0 && parseFloat(negBar.style.height) > 0, '負時間：前一天 bar 未消失');
       noOverflow('跨夜負時間圖表');
 
       // 全程無 console 錯誤
