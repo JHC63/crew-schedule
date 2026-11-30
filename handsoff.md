@@ -405,3 +405,22 @@ baseline 留檔：`test/results-baseline.txt`、`%TEMP%\opencode\run-api-baselin
 **結果**：run.js 48 題、run-api.js 24/24、UI **160/160**、run-affected.js 126/126、run-affected-page.js 64/64。
 
 **已知限制**：比例在渲染當下以 `documentElement.clientWidth` 估算可用寬，轉向／縮放視窗後需重新查詢或切換檢視才會重算；10 人以上姓名靠 ellipsis。
+
+---
+
+## 12. 2026/11/30（四）：查詢圖表功能整組移除，回復清單版（使用者決定）
+
+**決定**：圖形化結果（人員時間帶／接力鏈／時間帶、切換控制項）全數下線，查詢結果回到**純清單**（與 384c967 之前的行為相同）。
+
+**移除內容**（`docs/app.js`、`docs/styles.css`、`test/build-preview.ps1`）：
+- state：`search.view`／`search.chartDate`／`search.trainView`；action：`set-search-view`／`set-train-view`／`set-chart-date`。
+- 圖表渲染整段（chartDayStartMs…ganttChartHTML、staffChartHTML、chainChartHTML、trainTimeRows 等）與相關 CSS（`.hchart`／`.vchart`／`.gantt-*`／`.chain-*`／`.chart-*` 全組）。
+- `staffResultsHTML`／`trainResultsHTML` 合併回原單一函式（移除 wrapper＋Body 拆分）。
+- 多筆姓名查詢恢復送 `mode: s.mode`（移除「多筆強制 detail」與前端 `staffSimpleView()` 過濾）。
+- 測試：移除全部圖表／邊界測試，兩個既有斷言還原原版文案（`多人班表命中`／`多車次反查命中`）；UI self-test 回到 **68 項**（與 8203460 原版 ok() 數一致，diff 僅剩 unhandledrejection 診斷改良——該項保留）。
+
+**保留**：`unhandledrejection` 立即寫入 `document.title`（含 stack）的測試頁診斷改良（與圖表無關、日後除錯有用）。
+
+**結果**：run.js 48 題、run-api.js 24/24、UI **68/68**、run-affected.js 126/126、run-affected-page.js 64/64；組出的預覽頁 DOM 無任何圖表殘留（hchart/vchart/gantt/chain-leg 皆無）。
+
+**歷史**：圖表功能的三個版本（384c967 橫式、e415650 垂直、31b916e 水平滑動）保留在 git 歷史，日後若要重做可參考。
