@@ -575,6 +575,44 @@ eq('24l 未知站名 → null', CORE.buildTrainFromSegments('115A', [
 ], IDX), null);
 
 // ============================================================
+// 25. 2026/12/01：風險分級 chainSeverity 與 LINE 通報文字 formatDispatchReport
+// ============================================================
+eq('25a 趕不上（值乘）嚴重度＝0（最高）', CORE.chainSeverity({ next: { kind: 'buffer', status: 'missed' }, nextSeg: { title: '303' } }), 0);
+eq('25b 趕不上（便乘）嚴重度＝1', CORE.chainSeverity({ next: { kind: 'buffer', status: 'missed' }, nextSeg: { title: '303便' } }), 1);
+eq('25c 緩衝不足（值乘）嚴重度＝2', CORE.chainSeverity({ next: { kind: 'buffer', status: 'short' }, nextSeg: { title: '303' } }), 2);
+eq('25d 緩衝不足（便乘）嚴重度＝3', CORE.chainSeverity({ next: { kind: 'buffer', status: 'short' }, nextSeg: { title: '303便' } }), 3);
+eq('25e 需人工確認嚴重度＝4', CORE.chainSeverity({ next: { kind: 'crossnight', status: 'manual' }, nextSeg: { title: '321' } }), 4);
+eq('25f 正常嚴重度＝5', CORE.chainSeverity({ next: { kind: 'buffer', status: 'ok' }, nextSeg: { title: '303' } }), 5);
+eq('25g 最後一班嚴重度＝6', CORE.chainSeverity({ next: { kind: 'lasttrain', status: 'ok' } }), 6);
+
+const repSec = CORE.formatDispatchReport({
+  mode: 'section', date: '2026-12-01', weekday: '二',
+  fromName: '彰化', toName: '嘉義', timeFrom: '14:00', timeTo: '16:00', dirText: '雙向', buffer: 10,
+  stats: { trains: 2, crew: 2, missed: 1, shortOnly: 1, manual: 0 },
+  chains: [
+    { name: '小林', group: 'A', label: '067-1', trainNo: '301', isDeadhead: false, section: '彰化→嘉義',
+      dep: 840, arr: 900, delay: 15, arrNew: 915,
+      nextSeg: { title: '303', station: '嘉義', toStation: '彰化', dep: 914, arr: 990 },
+      next: { kind: 'buffer', status: 'missed', buffer: -1 } },
+    { name: '大華', group: 'B', label: '068-2', trainNo: '102', isDeadhead: true, section: '嘉義→彰化',
+      dep: 860, arr: 920, delay: 10, arrNew: 930,
+      nextSeg: { title: '305便', station: '彰化', toStation: '臺中', dep: 936, arr: 960 },
+      next: { kind: 'buffer', status: 'short', buffer: 6 } }
+  ]
+});
+ok('25h 通報含標題與區間', repSec.indexOf('【受影響列車通報】2026/12/01（二）') >= 0 && repSec.indexOf('彰化 ↔ 嘉義') >= 0);
+ok('25i 通報含趕不上與值乘標註', repSec.indexOf('🔴 趕不上') >= 0 && repSec.indexOf('303[值乘]') >= 0 && repSec.indexOf('晚 1 分') >= 0);
+ok('25j 通報含緩衝不足與便乘標註', repSec.indexOf('🟠 緩衝不足') >= 0 && repSec.indexOf('102[便乘]') >= 0 && repSec.indexOf('305[便乘]') >= 0);
+
+const repOk = CORE.formatDispatchReport({
+  mode: 'train', date: '2026-12-01', weekday: '二', trainNo: '114', run: '高雄→臺中', trainDelay: 0, buffer: 10,
+  stats: { trains: 1, crew: 1, missed: 0, shortOnly: 0, manual: 0 },
+  chains: [{ name: '小葉', group: 'A', label: '114-1', trainNo: '114', isDeadhead: false, section: '高雄→嘉義',
+    dep: 450, arr: 564, delay: 0, arrNew: 564, next: { kind: 'lasttrain', status: 'ok' } }]
+});
+ok('25k 指定車次無危機時顯示綠燈摘要', repOk.indexOf('【指定車次影響通報】') >= 0 && repOk.indexOf('🟢 目前無緩衝不足或趕不上情形') >= 0);
+
+// ============================================================
 // 結果
 // ============================================================
 console.log('PASS ' + pass + ' / FAIL ' + fail);

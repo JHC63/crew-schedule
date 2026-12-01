@@ -568,6 +568,71 @@ const selftestScript = `<script>
         q('#trainHead').textContent.indexOf('進入') >= 0 &&
         q('#trainHead').textContent.indexOf('離開') >= 0);
     });
+    step('調度儀表板新功能（KPI 篩選／風險置頂／接力軸／緩衝條／複製通報／收合／雙欄）', function () {
+      // 1. 風險置頂＋表內連動警訊＋緩衝條＋KPI 趕不上卡片
+      clickQuick('301', 15);
+      var firstBlock = document.querySelector('.chain-block');
+      T('S62 301 +15 後 statMissed＝1 且 KPI 亮紅燈',
+        q('#statMissed').textContent === '1' && q('#kpiMissed').classList.contains('has-alert'));
+      T('S63 風險置頂：趕不上的小林排在影響鏈第一張且帶 sev-missed',
+        !!firstBlock && firstBlock.getAttribute('data-name') === '小林' && firstBlock.classList.contains('sev-missed'));
+      T('S64 視覺緩衝條顯示晚了 1 分',
+        !!firstBlock.querySelector('.chain-meter.missed') && firstBlock.textContent.indexOf('晚了 1 分') >= 0);
+      T('S65 車次表 301 列帶 row-missed 與表內接不上警訊',
+        findRow('301').classList.contains('row-missed') &&
+        !!findRow('301').querySelector('.crew-impact.miss'));
+      // 2. 點 KPI 趕不上卡片篩選
+      q('#kpiMissed').click();
+      T('S66 點趕不上 KPI 卡後只剩 1 張影響鏈', document.querySelectorAll('.chain-block').length === 1);
+      q('#kpiMissed').click();   // 再點一次還原全部
+      T('S67 再點一次恢復全部影響鏈（6 張）', document.querySelectorAll('.chain-block').length === 6);
+      // 3. 複製通報文字（此時 301 延誤 +15、小林趕不上 303）
+      q('#btnCopyReport').click();
+      T('S68 複製通報產出 LINE 摘要含標題與趕不上',
+        typeof window.__LAST_DISPATCH_TEXT__ === 'string' &&
+        window.__LAST_DISPATCH_TEXT__.indexOf('【受影響列車通報】') >= 0 &&
+        window.__LAST_DISPATCH_TEXT__.indexOf('🔴 趕不上') >= 0);
+      // 4. 批次延誤快速鍵
+      q('.pbtn[data-bulk-set="30"]').click();
+      T('S69 一鍵全+30 同步套用到 301 與 303',
+        findRow('301').querySelector('.delay-input').value === '30' &&
+        findRow('303').querySelector('.delay-input').value === '30');
+      // 5. 條件區收合／展開
+      q('#btnToggleForm').click();
+      T('S70 收合條件後顯示單行條件摘要條',
+        q('#formCard').classList.contains('collapsed') &&
+        q('#formSummaryBar').hidden === false &&
+        q('#formSummaryBar').textContent.indexOf('彰化 ↔ 嘉義') >= 0);
+      q('#btnToggleForm').click();
+      T('S71 展開條件後還原', !q('#formCard').classList.contains('collapsed') && q('#formSummaryBar').hidden === true);
+      // 6. 雙欄／上下版面切換
+      q('#btnLayout').click();
+      T('S72 版面切換至上下單欄', q('#workspace').classList.contains('stacked'));
+      q('#btnLayout').click();
+      T('S73 版面切回雙欄並列', !q('#workspace').classList.contains('stacked'));
+      q('#btnClearDelays').click();
+      // 7. 指定車次接力軸＋表格延誤同步上方輸入框（Bug 1 回歸測試）
+      setMode('train');
+      setVal('#trainNo', '114');
+      setVal('#trainDelay', '0');
+      q('#btnQuery').click();
+    });
+    step('指定車次 114 接力軸與延誤雙向同步', function () {
+      T('S74 指定車次 114 渲染橫向接力軸（3 段＋2 交班）',
+        document.querySelectorAll('#trainSummary .relay-seg').length === 3 &&
+        document.querySelectorAll('#trainSummary .relay-handover').length === 2);
+      clickQuick('114', 15);
+      T('S75 表格點 +15 同步更新上方 #trainDelay＝15（Bug 1 修正驗證）',
+        q('#trainDelay').value === '15', '實際 ' + q('#trainDelay').value);
+      setVal('#trainNo', '2274');
+      setVal('#trainDelay', '0');
+      q('#btnQuery').click();
+    });
+    step('指定車次 2274 接力軸含便乘膠囊', function () {
+      T('S76 2274 接力軸顯示 1 值乘段＋1 便乘膠囊',
+        document.querySelectorAll('#trainSummary .relay-seg').length === 1 &&
+        document.querySelectorAll('#trainSummary .relay-dh-pill').length === 1);
+    });
 
     var i = 0;
     function next() {
@@ -609,8 +674,8 @@ if (process.argv.indexOf('--build-only') >= 0) { console.log('--build-only，不
 let dom = '';
 try {
   dom = execFileSync(CHROME, [
-    '--headless=new', '--disable-gpu', '--allow-file-access-from-files',
-    '--window-size=500,900', '--virtual-time-budget=45000', '--dump-dom',
+    '--headless=new', '--disable-gpu', '--in-process-gpu', '--allow-file-access-from-files',
+    '--window-size=1440,900', '--virtual-time-budget=45000', '--dump-dom',
     'file:///' + OUT_HTML.split('\\').join('/')
   ], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   fs.writeFileSync(DOM_OUT, dom, 'utf8');

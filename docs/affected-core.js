@@ -421,6 +421,106 @@
     return out;
   }
 
+  // ---------- 影響鏈嚴重度分級（供 UI 風險置頂排序與 KPI 統計） ----------
+  // 數字越小越緊急：
+  //   0 = 趕不上（下一班為值乘，缺車長風險最高）
+  //   1 = 趕不上（下一班為便乘）
+  //   2 = 緩衝不足（下一班為值乘）
+  //   3 = 緩衝不足（下一班為便乘）
+  //   4 = 需人工確認（跨日／不同站接駁）
+  //   5 = 正常銜接（buffer ok／同一車次續開）
+  //   6 = 當日最後一班
+  function chainSeverity(c) {
+    var n = c && c.next;
+    if (!n || n.kind === 'lasttrain') return 6;
+    var nextDh = !!(c.nextSeg && isDeadheadTrain(c.nextSeg.title));
+    if (n.status === 'missed') return nextDh ? 1 : 0;
+    if (n.status === 'short') return nextDh ? 3 : 2;
+    if (n.status === 'manual') return 4;
+    return 5;
+  }
+
+  // ---------- 產生 LINE 友善通報摘要純文字 ----------
+  function formatDispatchReport(opt) {
+    var lines = [];
+    var dateStr = String(opt.date || '').replace(/-/g, '/');
+    var weekday = opt.weekday ? '（' + opt.weekday + '）' : '';
+    if (opt.mode === 'train') {
+      lines.push('【指定車次影響通報】' + dateStr + weekday);
+      lines.push('車次：' + opt.trainNo + (opt.run ? '（' + opt.run + '）' : '') +
+        '｜整趟延誤 +' + Number(opt.trainDelay || 0) + ' 分｜緩衝門檻 ' + opt.buffer + ' 分');
+    } else {
+      lines.push('【受影響列車通報】' + dateStr + weekday);
+      lines.push('區間：' + opt.fromName + ' ↔ ' + opt.toName +
+        '｜時段 ' + opt.timeFrom + '–' + opt.timeTo +
+        '｜' + (opt.dirText || '雙向') + '｜緩衝門檻 ' + opt.buffer + ' 分');
+    }
+    var st = opt.stats || {};
+    lines.push('統計：' + (opt.mode === 'train' ? '乘務區段 ' : '車次 ') + (st.trains || 0) +
+      '｜車長 ' + (st.crew || 0) +
+      '｜趕不上 ' + (st.missed || 0) +
+      '｜緩衝不足 ' + (st.shortOnly || 0) +
+      ((st.manual || 0) > 0 ? '｜需確認 ' + st.manual : ''));
+
+    var chains = (opt.chains || []).slice();
+    var missed = chains.filter(function (c) { return c.next && c.next.status === 'missed'; });
+    var shortOnly = chains.filter(function (c) { return c.next && c.next.status === 'short'; });
+    var manual = chains.filter(function (c) { return c.next && c.next.status === 'manual'; });
+
+    function fmtLine(c) {
+      var curTag = c.isDeadhead ? '[便乘]' : '';
+      var n = c.next;
+      var head = '・' + c.name + '（' + c.group + (c.label ? ' ' + c.label : '') + '）' +
+        c.trainNo + curTag + ' ' + c.section +
+        (c.delay > 0 ? ' +' + c.delay + '分(到' + fmtMin(c.arrNew) + ')' : ' (到' + fmtMin(c.arr) + ')');
+      if (!n || n.kind === 'lasttrain') {
+        return head + ' → 當日最後一班' + (c.delay > 0 ? '（收班延後 ' + c.delay + ' 分）' : '');
+      }
+      var nextNo = c.nextSeg ? normalizeTrainNo(c.nextSeg.title) : '';
+      var nextTag = c.nextSeg && isDeadheadTrain(c.nextSeg.title) ? '[便乘]' : '[值乘]';
+      if (n.kind === 'crossnight') {
+        return head + ' → 次日 ' + nextNo + nextTag + ' ' + c.nextSeg.station + '→' + c.nextSeg.toStation + '（需人工確認）';
+      }
+      if (n.kind === 'difstation') {
+        return head + ' → ' + nextNo + nextTag + '（不同站：' + c.nextSeg.station + '上車，需人工確認）';
+      }
+      if (n.kind === 'samecontinue') {
+        return head + ' → ' + nextNo + ' 同一車次續開';
+      }
+      var diffText = n.buffer < 0
+        ? '晚 ' + Math.abs(n.buffer) + ' 分（趕不上）'
+        : '緩衝僅 ' + n.buffer + ' 分';
+      return head + ' → 接 ' + nextNo + nextTag + ' ' + fmtMin(c.nextSeg.dep) + '開｜' + diffText;
+    }
+
+    if (missed.length) {
+      lines.push('');
+      lines.push('🔴 趕不上（需立即調度）：');
+      missed.forEach(function (c) { lines.push(fmtLine(c)); });
+    }
+    if (shortOnly.length) {
+      lines.push('');
+      lines.push('🟠 緩衝不足（請留意）：');
+      shortOnly.forEach(function (c) { lines.push(fmtLine(c)); });
+    }
+    if (manual.length) {
+      lines.push('');
+      lines.push('🟣 需人工確認：');
+      manual.forEach(function (c) { lines.push(fmtLine(c)); });
+    }
+    if (!missed.length && !shortOnly.length && !manual.length) {
+      lines.push('');
+      if (chains.length) {
+        lines.push('🟢 目前無緩衝不足或趕不上情形（共 ' + chains.length + ' 筆乘務受影響）：');
+        chains.slice(0, 12).forEach(function (c) { lines.push(fmtLine(c)); });
+        if (chains.length > 12) lines.push('…其餘 ' + (chains.length - 12) + ' 筆詳見系統畫面');
+      } else {
+        lines.push('🟢 此條件下無受影響車長。');
+      }
+    }
+    return lines.join('\n');
+  }
+
   return {
     pad2: pad2,
     parseHM: parseHM,
@@ -442,6 +542,8 @@
     traverseSection: traverseSection,
     classifyRider: classifyRider,
     bufferCheck: bufferCheck,
-    buildChain: buildChain
+    buildChain: buildChain,
+    chainSeverity: chainSeverity,
+    formatDispatchReport: formatDispatchReport
   };
 });

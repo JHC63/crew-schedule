@@ -50,13 +50,16 @@
     trainNo: '',              // 指定車次：解析後的車次 key
     trainInput: '',           // 指定車次：使用者輸入原文
     trainDelayInput: 0,       // 指定車次：本車延誤輸入
-    trainMatchNote: '',       // 指定車次：自動對到 A/B 腿的提示
+    trainMatchNote: '',       // 指定車次：自動對到 A/B 迴送的提示
     from: '', to: '',
     timeFrom: DEFAULTS.timeFrom, timeTo: DEFAULTS.timeTo,
     direction: 'both',
     buffer: DEFAULTS.buffer,
     includePass: true,
     onlyShort: false,
+    chainFilter: 'all',       // 'all' | 'missed' | 'short' | 'manual'
+    formCollapsed: false,
+    layout: 'split',          // 'split'（寬螢幕雙欄）｜'stack'（上下單欄）
     delays: {},               // 車次 no → 延誤分（L3）
     crew: null,               // { date, segments[], byTrain, byStaff, labels, batchErrors }
     crewLoading: false,
@@ -416,6 +419,12 @@
       else if (sc.direction) state.direction = sc.direction;
       if (sc.includePass != null) state.includePass = sc.includePass;
       if (sc.onlyShort != null) state.onlyShort = sc.onlyShort;
+      if (['all', 'missed', 'short', 'manual'].indexOf(sc.chainFilter) >= 0) {
+        state.chainFilter = sc.chainFilter;
+      } else {
+        state.chainFilter = state.onlyShort ? 'short' : 'all';
+      }
+      if (sc.layout === 'split' || sc.layout === 'stack') state.layout = sc.layout;
       if (sc.mode === 'section' || sc.mode === 'train') state.mode = sc.mode;
       if (sc.trainInput) state.trainInput = sc.trainInput;
       if (sc.trainNo) state.trainNo = sc.trainNo;
@@ -433,6 +442,8 @@
         direction: state.direction,
         includePass: state.includePass,
         onlyShort: state.onlyShort,
+        chainFilter: state.chainFilter,
+        layout: state.layout,
         mode: state.mode,
         trainNo: state.trainNo,
         trainInput: state.trainInput,
@@ -644,6 +655,7 @@
 
   function computeAndRender() {
     state.results = state.mode === 'train' ? computeTrainResults() : computeResults();
+    renderFormSummary();
     renderTrains();
     renderChains();
     renderStats();
@@ -745,24 +757,41 @@
 
     trainsOut.sort(function (a, b) { return a.tv.enter - b.tv.enter || a.train.no.localeCompare(b.train.no); });
 
-    // L3：影響鏈（§5 Step 4）
+    // L3：影響鏈（§5 Step 4）＋掛回各 rider 供車次表即時顯示連動警訊
     var chains = [];
     var crewAffected = {};
-    var shortCount = 0;
+    var missedCount = 0;
+    var shortOnlyCount = 0;
+    var manualCount = 0;
     trainsOut.forEach(function (item) {
+      var worst = 'ok';
       item.riders.forEach(function (rider) {
         if (!rider.affected) return;
         crewAffected[rider.seg.group + '\u0000' + rider.seg.name] = true;
-        chains.push(buildChain(item, rider));
+        var ch = buildChain(item, rider);
+        rider.chain = ch;
+        chains.push(ch);
+        if (ch.next && ch.next.status === 'missed') worst = 'missed';
+        else if (ch.next && ch.next.status === 'short' && worst !== 'missed') worst = 'short';
       });
+      item.worstStatus = worst;
     });
+    // 風險置頂排序：趕不上（值乘優先）→ 緩衝不足 → 需人工確認 → 正常 → 最後一班；同級依緩衝最緊／時間／姓名
     chains.sort(function (a, b) {
-      return a.name.localeCompare(b.name, 'zh-Hant') ||
-        a.group.localeCompare(b.group) ||
-        a.enter - b.enter;
+      var sa = CORE.chainSeverity(a), sb = CORE.chainSeverity(b);
+      if (sa !== sb) return sa - sb;
+      if (a.next && b.next && a.next.buffer != null && b.next.buffer != null && a.next.buffer !== b.next.buffer) {
+        return a.next.buffer - b.next.buffer;
+      }
+      return a.enter - b.enter ||
+        a.name.localeCompare(b.name, 'zh-Hant') ||
+        a.group.localeCompare(b.group);
     });
     chains.forEach(function (c) {
-      if (c.next && (c.next.status === 'short' || c.next.status === 'missed')) shortCount++;
+      if (!c.next) return;
+      if (c.next.status === 'missed') missedCount++;
+      else if (c.next.status === 'short') shortOnlyCount++;
+      else if (c.next.status === 'manual') manualCount++;
     });
 
     return {
@@ -773,7 +802,10 @@
       stats: {
         trains: trainsOut.length,
         crew: Object.keys(crewAffected).length,
-        short: shortCount
+        short: missedCount + shortOnlyCount,
+        missed: missedCount,
+        shortOnly: shortOnlyCount,
+        manual: manualCount
       }
     };
   }
@@ -792,7 +824,7 @@
     var deadheadCount = ordered.length - dutyCount;
     var delay = Number(state.delays[no]) || 0;
     var legs = [], chains = [], crewSeen = {};
-    var shortCount = 0;
+    var missedCount = 0, shortOnlyCount = 0, manualCount = 0;
     ordered.forEach(function (item, i) {
       var seg = item.seg;
       var list = crew.byStaff[seg.group + '\u0000' + seg.name] || [];
@@ -823,7 +855,11 @@
         handover: item.handover, handoverBefore: handoverBefore, chain: chain
       });
       crewSeen[seg.group + '\u0000' + seg.name] = true;
-      if (chain.next && (chain.next.status === 'short' || chain.next.status === 'missed')) shortCount++;
+      if (chain.next) {
+        if (chain.next.status === 'missed') missedCount++;
+        else if (chain.next.status === 'short') shortOnlyCount++;
+        else if (chain.next.status === 'manual') manualCount++;
+      }
       if (ttTrain) checkTimeMismatch(ttTrain, seg, warnings);
     });
     return {
@@ -832,7 +868,14 @@
       warnings: warnings,
       noTimetable: ttTrain ? [] : [no],
       matchNote: state.trainMatchNote || '',
-      stats: { trains: legs.length, crew: Object.keys(crewSeen).length, short: shortCount }
+      stats: {
+        trains: legs.length,
+        crew: Object.keys(crewSeen).length,
+        short: missedCount + shortOnlyCount,
+        missed: missedCount,
+        shortOnly: shortOnlyCount,
+        manual: manualCount
+      }
     };
   }
 
@@ -951,21 +994,72 @@
     q('#queryStatus').textContent = text || '';
   }
 
-  function setStats(trains, crew, short) {
+  function setStats(trains, crew, short, missed, shortOnly, manual) {
     var label = q('#statTrainsLabel');
     if (label) label.textContent = state.mode === 'train' ? '乘務區段' : '受影響車次';
     q('#statTrains').textContent = trains;
     q('#statCrew').textContent = crew;
     q('#statShort').textContent = short;
+    var elMissed = q('#statMissed');
+    if (elMissed) elMissed.textContent = missed != null ? missed : '–';
+    var sub = q('#statShortSub');
+    if (sub) {
+      if (typeof short === 'number' && short > 0) {
+        sub.textContent = '趕不上 ' + (missed || 0) + '｜僅不足 ' + (shortOnly || 0);
+      } else {
+        sub.textContent = '';
+      }
+    }
+    var kpiM = q('#kpiMissed');
+    var kpiS = q('#kpiShort');
+    if (kpiM) kpiM.classList.toggle('has-alert', typeof missed === 'number' && missed > 0);
+    if (kpiS) kpiS.classList.toggle('has-alert', typeof short === 'number' && short > 0);
+    syncFilterButtons(typeof trains === 'number' ? {
+      all: state.results ? state.results.chains.length : 0,
+      missed: missed || 0,
+      short: short || 0,
+      manual: manual || 0
+    } : null);
+  }
+
+  function syncFilterButtons(counts) {
+    qa('#chainFilters .fbtn').forEach(function (btn) {
+      var f = btn.getAttribute('data-filter');
+      btn.classList.toggle('active', f === state.chainFilter);
+      btn.classList.toggle('f-missed', f === 'missed');
+      btn.classList.toggle('f-short', f === 'short');
+      btn.classList.toggle('f-manual', f === 'manual');
+      var base = f === 'all' ? '全部' : f === 'missed' ? '趕不上' : f === 'short' ? '不足' : '需確認';
+      btn.textContent = counts ? base + ' (' + (counts[f] || 0) + ')' : base;
+    });
+    qa('.kpi-card[data-kpi-filter]').forEach(function (card) {
+      var kf = card.getAttribute('data-kpi-filter');
+      card.classList.toggle('active', kf !== 'all' && kf === state.chainFilter);
+    });
+  }
+
+  function setChainFilter(filter) {
+    if (['all', 'missed', 'short', 'manual'].indexOf(filter) < 0) filter = 'all';
+    state.chainFilter = filter;
+    state.onlyShort = (filter === 'short');
+    var chk = q('#onlyShort');
+    if (chk) chk.checked = state.onlyShort;
+    saveScenario();
+    if (state.results) {
+      renderChains();
+      renderStats();
+    } else {
+      syncFilterButtons(null);
+    }
   }
 
   function renderTableHead(mode) {
     var head = q('#trainHead');
     if (!head) return;
     if (mode === 'train') {
-      head.innerHTML = '<tr><th>車次</th><th>車種</th><th>方向</th><th>乘車區間</th><th>開車</th><th>抵達</th><th>延誤</th><th>車長</th><th>狀態</th></tr>';
+      head.innerHTML = '<tr><th>車次</th><th>乘車區間</th><th>開車／抵達</th><th>延誤（分）</th><th>車長與下一班</th><th>狀態</th></tr>';
     } else {
-      head.innerHTML = '<tr><th>車次</th><th>車種</th><th>方向</th><th>起訖</th><th>進入</th><th>離開</th><th>延誤</th><th>車長</th><th>狀態</th></tr>';
+      head.innerHTML = '<tr><th>車次</th><th>行駛區間</th><th>進入／離開</th><th>延誤（分）</th><th>車長與連動</th><th>狀態</th></tr>';
     }
   }
 
@@ -982,6 +1076,26 @@
     return '<span class="approx" title="' + esc('~' + fmtMin(min) + tip) + '">~' + fmtMin(min) + '</span>';
   }
 
+  function inlineImpactHtml(chain) {
+    if (!chain || !chain.next) return '';
+    var n = chain.next;
+    var nextNo = chain.nextSeg ? CORE.normalizeTrainNo(chain.nextSeg.title) : '';
+    if (n.status === 'missed') {
+      return ' <span class="crew-impact miss" title="延誤後趕不上下一班 ' + esc(nextNo) + '">⚠ 接不上 ' + esc(nextNo) + ' (' + n.buffer + '分)</span>';
+    }
+    if (n.status === 'short') {
+      return ' <span class="crew-impact short" title="延誤後下一班 ' + esc(nextNo) + ' 緩衝不足">⚠ 緩衝 ' + n.buffer + '分 → ' + esc(nextNo) + '</span>';
+    }
+    return '';
+  }
+
+  function setActionButtonsEnabled(enabled) {
+    q('#btnCsv').disabled = !enabled;
+    q('#btnPrint').disabled = !enabled;
+    var btnCopy = q('#btnCopyReport');
+    if (btnCopy) btnCopy.disabled = !enabled;
+  }
+
   function renderTrains() {
     var res = state.results;
     var body = q('#trainBody');
@@ -991,24 +1105,26 @@
     if (summary) { summary.hidden = true; summary.innerHTML = ''; }
     q('#trainCardTitle').textContent = '▌車次（依進入區間時間排序）';
     if (!res || !res.trains.length) {
-      body.innerHTML = '<tr class="placeholder"><td colspan="9">' +
+      body.innerHTML = '<tr class="placeholder"><td colspan="6">' +
         (res ? '此條件下沒有受影響的列車。' : '請設定條件後按「查詢」。') + '</td></tr>';
-      q('#btnCsv').disabled = true;
-      q('#btnPrint').disabled = true;
+      setActionButtonsEnabled(false);
       return;
     }
     var rows = [];
     res.trains.forEach(function (item) {
       var t = item.train;
-      rows.push('<tr>' +
-        '<td class="c-no"><b>' + esc(t.no) + '</b>' +
-        (t.extraTrain ? ' <span class="badge muted">加班</span>' : '') +
-        (t.source === 'schedule_s' ? ' <span class="badge muted" title="非定期列車，時刻取自 Schedule_S 班表">班表</span>' : '') + '</td>' +
-        '<td>' + esc(shortType(t.type) || '—') + '</td>' +
-        '<td>' + (item.tv.south ? '逆向' : '順向') + '</td>' +
-        '<td>' + esc(stopName(t.stops[0][0]) + '→' + stopName(t.stops[t.stops.length - 1][0])) + '</td>' +
-        '<td>' + timeCell(item.tv.enter, item.tv.enterStop, item.tv.approx.enter) + '</td>' +
-        '<td>' + timeCell(item.tv.exit, item.tv.exitStop, item.tv.approx.exit) + '</td>' +
+      var rowCls = item.worstStatus === 'missed' ? ' class="row-missed"' :
+        item.worstStatus === 'short' ? ' class="row-short"' : '';
+      var typeText = shortType(t.type) || '—';
+      var dirText = item.tv.south ? '逆向' : '順向';
+      rows.push('<tr' + rowCls + '>' +
+        '<td class="c-no"><div class="no-top"><b>' + esc(t.no) + '</b>' +
+        (t.extraTrain ? '<span class="badge muted">加班</span>' : '') +
+        (t.source === 'schedule_s' ? '<span class="badge muted" title="非定期列車，時刻取自 Schedule_S 班表">班表</span>' : '') +
+        '</div><div class="no-sub">' + esc(typeText + '・' + dirText) + '</div></td>' +
+        '<td class="c-run">' + esc(stopName(t.stops[0][0]) + '→' + stopName(t.stops[t.stops.length - 1][0])) + '</td>' +
+        '<td class="c-time">' + timeCell(item.tv.enter, item.tv.enterStop, item.tv.approx.enter) +
+          '<span class="t-arrow">→</span>' + timeCell(item.tv.exit, item.tv.exitStop, item.tv.approx.exit) + '</td>' +
         '<td class="c-delay">' + delayCell(t.no, item.delay) + '</td>' +
         '<td class="c-crew">' + crewCell(item.riders, t.no) + '</td>' +
         '<td>' + statusBadge(item) + '</td>' +
@@ -1017,11 +1133,67 @@
     body.innerHTML = rows.join('');
     bindDelayInputs();
     bindCrewLinks();
-    q('#btnCsv').disabled = false;
-    q('#btnPrint').disabled = false;
+    setActionButtonsEnabled(true);
   }
 
-  // 指定車次：列車摘要＋值乘區段（含交班列）＋便乘人員（獨立區分，不參與交班）
+  // 指定車次：橫向接力進度軸（值乘區段＋交班／他班空窗＋便乘虛線）
+  function renderRelayBar(res) {
+    if (!res || !res.legs.length) return '';
+    var dutyLegs = [];
+    var deadheadLegs = [];
+    res.legs.forEach(function (leg, i) {
+      if (leg.isDeadhead) deadheadLegs.push({ leg: leg, idx: i });
+      else dutyLegs.push({ leg: leg, idx: i });
+    });
+    var html = '<div class="relay-bar">';
+    if (dutyLegs.length) {
+      html += '<div class="relay-track">';
+      dutyLegs.forEach(function (d, k) {
+        var leg = d.leg;
+        var seg = leg.seg;
+        var st = leg.chain && leg.chain.next ? leg.chain.next.status : 'ok';
+        var sevCls = st === 'missed' ? ' sev-missed' : (st === 'short' ? ' sev-short' : '');
+        html += '<button type="button" class="relay-seg' + sevCls + '" data-jump-group="' + esc(seg.group) +
+          '" data-jump-name="' + esc(seg.name) + '" data-jump-train="' + esc(res.trainNo) +
+          '" data-jump-leg="' + d.idx + '" title="點選跳至影響鏈">' +
+          '<span class="relay-seg-idx">' + (k + 1) + '</span>' +
+          '<span class="relay-seg-main">' +
+            '<span class="relay-seg-sec">' + esc(seg.station + '→' + seg.toStation) + '</span>' +
+            '<span class="relay-seg-crew">' + esc(seg.name + '（' + seg.group + '） ' + fmtMin(leg.chain.dep) + '–' + fmtMin(leg.chain.arr)) + '</span>' +
+          '</span></button>';
+        if (leg.handover) {
+          var h = leg.handover;
+          if (!h.sameStation) {
+            html += '<span class="relay-handover gap" title="中段未在本車班排班內">┄ 他班值乘 ┄</span>';
+          } else if (h.sameCrew) {
+            html += '<span class="relay-handover">→ 續乘 →</span>';
+          } else {
+            html += '<span class="relay-handover">→ ' + esc(seg.toStation) + '交班 →</span>';
+          }
+        }
+      });
+      html += '</div>';
+    }
+    if (deadheadLegs.length) {
+      html += '<div class="relay-deadhead">';
+      deadheadLegs.forEach(function (d) {
+        var leg = d.leg;
+        var seg = leg.seg;
+        var st = leg.chain && leg.chain.next ? leg.chain.next.status : 'ok';
+        var sevCls = st === 'missed' ? ' sev-missed' : (st === 'short' ? ' sev-short' : '');
+        html += '<button type="button" class="relay-dh-pill' + sevCls + '" data-jump-group="' + esc(seg.group) +
+          '" data-jump-name="' + esc(seg.name) + '" data-jump-train="' + esc(res.trainNo) +
+          '" data-jump-leg="' + d.idx + '" title="便乘（搭車前往他站），點選跳至影響鏈">↳ 便乘：' +
+          esc(seg.name + '（' + seg.group + '） ' + seg.station + '→' + seg.toStation + ' ' + fmtMin(leg.chain.dep) + '–' + fmtMin(leg.chain.arr)) +
+          '</button>';
+      });
+      html += '</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  // 指定車次：列車摘要＋橫向接力軸＋值乘區段（含交班列）＋便乘人員（獨立區分，不參與交班）
   function renderTrainLegs(res) {
     var body = q('#trainBody');
     var summary = q('#trainSummary');
@@ -1030,10 +1202,9 @@
     if (!res || !res.legs.length) {
       summary.hidden = true;
       summary.innerHTML = '';
-      body.innerHTML = '<tr class="placeholder"><td colspan="9">' +
+      body.innerHTML = '<tr class="placeholder"><td colspan="6">' +
         (res ? '今日沒有這個車次的乘務資料。' : '請設定條件後按「查詢」。') + '</td></tr>';
-      q('#btnCsv').disabled = true;
-      q('#btnPrint').disabled = true;
+      setActionButtonsEnabled(false);
       return;
     }
     var t = res.train;
@@ -1062,8 +1233,15 @@
       '<span class="badge muted">' + esc(dir) + '</span>' +
       '<span class="train-run">' + esc(run) + '</span></div>' +
       '<div class="train-summary-sub">' + esc(dutyPart) + '｜' + esc(ttTimes) +
-      '｜整趟延誤 +' + Number(res.legs[0].delay || 0) + ' 分</div>';
+      '｜整趟延誤 +' + Number(res.legs[0].delay || 0) + ' 分</div>' +
+      renderRelayBar(res);
     summary.hidden = false;
+    qa('[data-jump-name]', summary).forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        jumpToChain(this.getAttribute('data-jump-group'), this.getAttribute('data-jump-name'),
+          this.getAttribute('data-jump-train'), this.getAttribute('data-jump-leg'));
+      });
+    });
 
     var rows = [];
     var deadheadSepShown = false;
@@ -1071,16 +1249,16 @@
       var seg = leg.seg;
       if (leg.isDeadhead && res.dutyCount > 0 && !deadheadSepShown) {
         deadheadSepShown = true;
-        rows.push('<tr class="deadhead-sep"><td colspan="9">便乘人員（搭車前往他站，非本列車值乘車長，不參與交班）</td></tr>');
+        rows.push('<tr class="deadhead-sep"><td colspan="6">便乘人員（搭車前往他站，非本列車值乘車長，不參與交班）</td></tr>');
       }
       var status;
       var trainBadge = '';
       if (leg.isDeadhead) {
-        trainBadge = ' <span class="badge deadhead" title="便乘：搭車前往他站，非值乘">便乘</span>';
+        trainBadge = '<span class="badge deadhead" title="便乘：搭車前往他站，非值乘">便乘</span>';
         status = '<span class="badge deadhead" title="搭車前往他站，非本列車值乘車長">便乘（搭車）</span>';
       } else {
         if (res.dutyCount > 1) {
-          trainBadge = ' <span class="badge muted">第 ' + (leg.dutyIndex + 1) + ' 段</span>';
+          trainBadge = '<span class="badge muted">第 ' + (leg.dutyIndex + 1) + ' 段</span>';
           if (leg.dutyIndex === 0) status = '<span class="badge ok">起班</span>';
           else if (leg.handoverBefore && leg.handoverBefore.sameCrew) status = '<span class="badge muted">續乘</span>';
           else status = '<span class="badge warn">接班</span>';
@@ -1089,21 +1267,22 @@
           status = '<span class="badge ok">值乘</span>';
         }
       }
+      var nextStatus = leg.chain && leg.chain.next ? leg.chain.next.status : 'ok';
+      var sevRowCls = nextStatus === 'missed' ? ' row-missed' : (nextStatus === 'short' ? ' row-short' : '');
       var delayHtml = i === 0
         ? delayCell(res.trainNo, leg.delay)
         : (leg.delay > 0 ? '+' + leg.delay : '<span class="muted">＋0</span>');
-      rows.push('<tr class="leg-row' + (leg.isDeadhead ? ' deadhead-row' : '') + '" data-leg="' + i + '">' +
-        '<td class="c-no"><b>' + esc(res.trainNo) + '</b>' + trainBadge + '</td>' +
-        '<td>' + esc(type) + '</td>' +
-        '<td>' + esc(dirLabel(leg.south)) + '</td>' +
-        '<td>' + esc(seg.station + '→' + seg.toStation) + '</td>' +
-        '<td>' + esc(fmtMin(leg.chain.dep)) + '</td>' +
-        '<td>' + esc(fmtMin(leg.chain.arr)) + '</td>' +
+      rows.push('<tr class="leg-row' + (leg.isDeadhead ? ' deadhead-row' : '') + sevRowCls + '" data-leg="' + i + '">' +
+        '<td class="c-no"><div class="no-top"><b>' + esc(res.trainNo) + '</b>' + trainBadge + '</div>' +
+          '<div class="no-sub">' + esc(type + '・' + dirLabel(leg.south)) + '</div></td>' +
+        '<td class="c-run">' + esc(seg.station + '→' + seg.toStation) + '</td>' +
+        '<td class="c-time">' + esc(fmtMin(leg.chain.dep)) + '<span class="t-arrow">→</span>' + esc(fmtMin(leg.chain.arr)) + '</td>' +
         '<td class="c-delay">' + delayHtml + '</td>' +
-        '<td class="c-crew"><button type="button" class="crew-link" data-train="' + esc(res.trainNo) +
+        '<td class="c-crew"><div class="crew-row"><button type="button" class="crew-link" data-train="' + esc(res.trainNo) +
           '" data-name="' + esc(seg.name) + '" data-group="' + esc(seg.group) +
           '" data-leg="' + i + '">' + esc(seg.name) + '（' + esc(seg.group) + '）</button>' +
-          (leg.label ? ' <span class="badge muted">班別 ' + esc(leg.label) + '</span>' : '') + '</td>' +
+          (leg.label ? '<span class="badge muted">班別 ' + esc(leg.label) + '</span>' : '') +
+          inlineImpactHtml(leg.chain) + '</div></td>' +
         '<td>' + status + '</td>' +
         '</tr>');
       if (!leg.isDeadhead && leg.handover) {
@@ -1116,14 +1295,13 @@
         else if (h.gapMin > 60) text = '⚠ 前後區段間隔 ' + h.gapMin + ' 分，可能非同一趟列車';
         else text = '↳ ' + seg.toStation + ' ' + fmtMin(leg.chain.arr) + '／' + fmtMin(nextLeg.chain.dep) +
           ' 交班：' + seg.group + '/' + seg.name + ' → ' + nextLeg.seg.group + '/' + nextLeg.seg.name + '（接班）';
-        rows.push('<tr class="handover-row"><td colspan="9">' + esc(text) + '</td></tr>');
+        rows.push('<tr class="handover-row"><td colspan="6">' + esc(text) + '</td></tr>');
       }
     });
     body.innerHTML = rows.join('');
     bindDelayInputs();
     bindCrewLinks();
-    q('#btnCsv').disabled = false;
-    q('#btnPrint').disabled = false;
+    setActionButtonsEnabled(true);
   }
 
   // 車種顯示：TDX 全名很長（如「自強(推拉式自強號且無自行車車廂)」）→ 取「(」前段
@@ -1178,7 +1356,7 @@
       } else {
         namePart = esc(r.seg.name) + '（' + esc(r.seg.group) + '）';
       }
-      return '<div class="crew-row">' + namePart + roleTag + tag + '</div>';
+      return '<div class="crew-row">' + namePart + roleTag + tag + inlineImpactHtml(r.chain) + '</div>';
     }).join('');
   }
 
@@ -1211,20 +1389,23 @@
 
   function jumpToChain(group, name, trainNo, legIndex) {
     var el = findChainBlock(group, name, trainNo, legIndex);
-    if (!el && state.onlyShort) {
-      // 區塊被「只看緩衝時間不足」過濾掉 → 解除過濾再找
-      q('#onlyShort').checked = false;
+    if (!el && (state.onlyShort || state.chainFilter !== 'all')) {
+      // 區塊被篩選條件過濾掉 → 解除過濾再找
+      state.chainFilter = 'all';
       state.onlyShort = false;
+      var chk = q('#onlyShort');
+      if (chk) chk.checked = false;
       saveScenario();
       renderChains();
+      renderStats();
       el = findChainBlock(group, name, trainNo, legIndex);
     }
     if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     el.classList.remove('chain-flash');
     void el.offsetWidth;   // 強制 reflow 重啟動畫
     el.classList.add('chain-flash');
-    setTimeout(function () { el.classList.remove('chain-flash'); }, 2600);
+    setTimeout(function () { el.classList.remove('chain-flash'); }, 2400);
   }
 
   function bindDelayInputs() {
@@ -1236,6 +1417,11 @@
         if (v > 600) v = 600;
         this.value = v;
         if (v > 0) state.delays[no] = v; else delete state.delays[no];
+        // 指定車次模式同步上方本車延誤輸入框（避免再次按查詢時被舊值覆蓋）
+        if (state.mode === 'train' && no === state.trainNo) {
+          state.trainDelayInput = v;
+          q('#trainDelay').value = String(v);
+        }
         saveScenario();
         recalcChain();
       });
@@ -1246,9 +1432,14 @@
         var add = Number(this.getAttribute('data-add')) || 0;
         var cur = Number(state.delays[no]) || 0;
         var v = Math.min(600, cur + add);
-        state.delays[no] = v;
-        var input = q('.delay-input[data-no="' + no + '"]');
+        if (v > 0) state.delays[no] = v; else delete state.delays[no];
+        var wrap = this.closest('.delay-wrap');
+        var input = wrap ? wrap.querySelector('.delay-input') : null;
         if (input) input.value = v;
+        if (state.mode === 'train' && no === state.trainNo) {
+          state.trainDelayInput = v;
+          q('#trainDelay').value = String(v);
+        }
         saveScenario();
         recalcChain();
       });
@@ -1268,25 +1459,61 @@
       (dh ? ' <span class="badge deadhead" title="便乘：搭車前往他站，非值乘">便乘</span>' : '');
   }
 
+  function renderBufferMeter(c) {
+    var n = c.next;
+    if (!n || n.kind !== 'buffer' || !c.nextSeg) return '';
+    var pillText;
+    if (n.status === 'missed') {
+      pillText = '✕ 晚了 ' + Math.abs(n.buffer) + ' 分（趕不上）';
+    } else if (n.status === 'short') {
+      pillText = '⚠ 緩衝時間 ' + n.buffer + ' 分（< ' + state.buffer + '）';
+    } else {
+      pillText = '餘裕 ' + n.buffer + ' 分';
+    }
+    return '<div class="chain-meter ' + n.status + '">' +
+      '<span class="meter-end">到 ' + esc(fmtMin(c.arrNew)) + '</span>' +
+      '<span class="meter-track"><span class="meter-pill ' + n.status + '">' + esc(pillText) + '</span></span>' +
+      '<span class="meter-end">開 ' + esc(fmtMin(n.depNew != null ? n.depNew : c.nextSeg.dep)) + '</span>' +
+      '</div>';
+  }
+
+  function chainSeverityClass(c) {
+    var n = c && c.next;
+    if (!n) return 'sev-ok';
+    if (n.status === 'missed') return 'sev-missed';
+    if (n.status === 'short') return 'sev-short';
+    if (n.status === 'manual') return 'sev-manual';
+    return 'sev-ok';
+  }
+
   function renderChains() {
     var res = state.results;
     var box = q('#chainBox');
     var isTrain = !!(res && res.mode === 'train');
+    var titleEl = q('#chainCardTitle');
+    if (titleEl) titleEl.textContent = isTrain ? '▌影響鏈（依乘務順序）' : '▌影響鏈（依風險置頂）';
     if (!res || !res.chains.length) {
       var hasRows = res && ((res.trains && res.trains.length) || (res.legs && res.legs.length));
       box.innerHTML = '<p class="placeholder">' +
         (hasRows ? '篩出的列車沒有受影響的車長。' : '請設定條件後按「查詢」。') + '</p>';
       return;
     }
-    // 只看緩衝時間不足（§12）
     var chains = res.chains;
-    if (state.onlyShort) {
+    var activeFilter = state.onlyShort && state.chainFilter === 'all' ? 'short' : state.chainFilter;
+    if (activeFilter === 'missed') {
+      chains = chains.filter(function (c) { return c.next && c.next.status === 'missed'; });
+    } else if (activeFilter === 'short') {
       chains = chains.filter(function (c) {
         return c.next && (c.next.status === 'short' || c.next.status === 'missed');
       });
+    } else if (activeFilter === 'manual') {
+      chains = chains.filter(function (c) { return c.next && c.next.status === 'manual'; });
     }
     if (!chains.length) {
-      box.innerHTML = '<p class="placeholder">沒有緩衝時間不足的車長。</p>';
+      var emptyMsg = activeFilter === 'missed' ? '目前沒有趕不上的車長。'
+        : activeFilter === 'manual' ? '目前沒有需人工確認的車長。'
+        : '沒有緩衝時間不足的車長。';
+      box.innerHTML = '<p class="placeholder">' + emptyMsg + '</p>';
       return;
     }
     var html = [];
@@ -1311,37 +1538,40 @@
         '</div>');
       var n = c.next;
       if (n.kind === 'lasttrain') {
-        rows.push('<div class="chain-row sub">' +
-          '<span class="chain-sec">當日最後一班</span>' +
+        rows.push('<div class="chain-row">' +
+          '<span class="chain-sec muted">當日最後一班</span>' +
           (c.delay > 0
             ? '<span class="chain-delay">收班 ' + esc(fmtMin(c.arr)) + ' → ' + esc(fmtMin(c.arr + c.delay)) + '（延後 ' + c.delay + ' 分）</span>'
             : '<span class="chain-delay muted">無下一班</span>') +
           '</div>');
       } else if (n.kind === 'samecontinue') {
-        rows.push('<div class="chain-row sub">' +
+        rows.push('<div class="chain-row">' +
           trainNoBadgeHtml(c.nextSeg.title) + ' ' +
           '<span class="chain-sec">同一車次續開</span>' +
           '<span class="chain-delay">延誤直接帶入（+' + c.delay + '）</span>' +
           '</div>');
       } else if (n.kind === 'crossnight') {
-        rows.push('<div class="chain-row sub">' +
+        rows.push('<div class="chain-meter"><span class="meter-track"><span class="meter-pill manual">跨日，需人工確認</span></span></div>');
+        rows.push('<div class="chain-row">' +
           trainNoBadgeHtml(c.nextSeg.title) + ' ' +
           '<span class="chain-sec">' + esc(c.nextSeg.station + '→' + c.nextSeg.toStation) + '</span> ' +
           '<span class="chain-time">' + esc(fmtMin(c.nextSeg.dep) + '→' + fmtMin(c.nextSeg.arr)) + '</span>' +
-          '<span class="badge muted">跨日，需人工確認</span>' +
+          '<span class="badge manual">跨日，需人工確認</span>' +
           '</div>');
       } else if (n.kind === 'difstation') {
-        rows.push('<div class="chain-row sub">' +
+        rows.push('<div class="chain-meter"><span class="meter-track"><span class="meter-pill manual">不同站接駁，需人工確認</span></span></div>');
+        rows.push('<div class="chain-row">' +
           trainNoBadgeHtml(c.nextSeg.title) + ' ' +
           '<span class="chain-sec">' + esc(n.detail) + '</span>' +
-          '<span class="badge muted">需人工確認</span>' +
+          '<span class="badge manual">需人工確認</span>' +
           '</div>');
       } else {
+        rows.push(renderBufferMeter(c));
         var badge;
         if (n.status === 'missed') badge = '<span class="badge hot">⚠ 趕不上</span>';
         else if (n.status === 'short') badge = '<span class="badge warn">⚠ 不足</span>';
         else badge = '<span class="badge ok">正常</span>';
-        rows.push('<div class="chain-row sub' + (n.status === 'missed' ? ' miss' : n.status === 'short' ? ' warn' : '') + '">' +
+        rows.push('<div class="chain-row' + (n.status === 'missed' ? ' miss' : n.status === 'short' ? ' warn' : '') + '">' +
           trainNoBadgeHtml(c.nextSeg.title) + ' ' +
           '<span class="chain-sec">' + esc(c.nextSeg.station + '→' + c.nextSeg.toStation) + '</span> ' +
           '<span class="chain-time">' + esc(fmtMin(c.nextSeg.dep) + '→' + fmtMin(c.nextSeg.arr)) +
@@ -1352,11 +1582,11 @@
       }
       var segBadge = '';
       if (isTrain) {
-        if (c.isDeadhead) segBadge = ' <span class="badge deadhead">便乘</span>';
+        if (c.isDeadhead) segBadge = '<span class="badge deadhead">便乘</span>';
         else if (c.dutyCount > 1) segBadge = '<span class="chain-label">第 ' + (c.dutyIndex + 1) + ' 段</span>';
         else segBadge = '<span class="chain-label">值乘</span>';
       }
-      html.push('<div class="chain-block" data-group="' + esc(c.group) + '" data-name="' + esc(c.name) +
+      html.push('<div class="chain-block ' + chainSeverityClass(c) + '" data-group="' + esc(c.group) + '" data-name="' + esc(c.name) +
         '" data-train="' + esc(c.trainNo) + '" data-leg="' + (isTrain ? c.legIndex : '') + '">' +
         '<div class="chain-head">' + esc(c.name) + '（' + esc(c.group) + '）' + segBadge +
         (c.label ? '<span class="chain-label">班別 ' + esc(c.label) + '</span>' : '') + '</div>' +
@@ -1391,8 +1621,9 @@
 
   function renderStats() {
     var res = state.results;
-    if (!res) { setStats('–', '–', '–'); return; }
-    setStats(res.stats.trains, res.stats.crew, res.stats.short);
+    if (!res) { setStats('–', '–', '–', '–', 0, 0); return; }
+    setStats(res.stats.trains, res.stats.crew, res.stats.short,
+      res.stats.missed, res.stats.shortOnly, res.stats.manual);
   }
 
   function renderWarnings() {
@@ -1547,9 +1778,119 @@
   }
   function csvCell(v) {
     var s = String(v == null ? '' : v);
-    if (/[",\r\n]/.test(s)) s = '"' + s + '"';
-    if (s.indexOf('"') === 0) s = '"' + s.slice(1, -1).split('"').join('""') + '"';
+    if (/[",\r\n]/.test(s)) return '"' + s.split('"').join('""') + '"';
     return s;
+  }
+
+  // ============================================================
+  // 一鍵複製 LINE 調度通報摘要
+  // ============================================================
+  function buildDispatchText() {
+    var res = state.results;
+    if (!res) return '';
+    var dirMap = { both: '雙向', forward: '順向（北上）', reverse: '逆向（南下）' };
+    var run = '';
+    if (res.mode === 'train') {
+      var t = res.train;
+      run = t
+        ? stopName(t.stops[0][0]) + '→' + stopName(t.stops[t.stops.length - 1][0])
+        : (res.legs.length ? res.legs[0].seg.station + '→' + res.legs[res.legs.length - 1].seg.toStation : '');
+    }
+    return CORE.formatDispatchReport({
+      mode: res.mode === 'train' ? 'train' : 'section',
+      date: state.today,
+      weekday: WEEKDAYS[weekdayOf(state.today)],
+      fromName: stopName(state.from),
+      toName: stopName(state.to),
+      timeFrom: state.timeFrom,
+      timeTo: state.timeTo,
+      dirText: dirMap[state.direction] || '雙向',
+      trainNo: res.trainNo || '',
+      run: run,
+      trainDelay: res.legs && res.legs.length ? res.legs[0].delay : 0,
+      buffer: state.buffer,
+      stats: res.stats,
+      chains: res.chains
+    });
+  }
+
+  function copyDispatchReport() {
+    var text = buildDispatchText();
+    if (!text) return;
+    window.__LAST_DISPATCH_TEXT__ = text;
+    var btn = q('#btnCopyReport');
+    function done() {
+      if (!btn) return;
+      btn.textContent = '已複製 ✓';
+      btn.classList.add('copied');
+      setTimeout(function () {
+        btn.textContent = '複製通報';
+        btn.classList.remove('copied');
+      }, 2000);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done); });
+    } else {
+      fallbackCopy(text, done);
+    }
+  }
+
+  function fallbackCopy(text, cb) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      if (cb) cb();
+    } catch (e) {
+      setWarn(['無法自動寫入剪貼簿，請改用匯出 CSV 或列印。'], false);
+    }
+  }
+
+  // ============================================================
+  // 條件區收合／工作區版面切換
+  // ============================================================
+  function renderFormSummary() {
+    var bar = q('#formSummaryBar');
+    if (!bar) return;
+    var dirMap = { both: '雙向', forward: '順向（北上）', reverse: '逆向（南下）' };
+    var text;
+    if (state.mode === 'train') {
+      var no = state.trainNo || state.trainInput || '未指定';
+      text = '指定車次 ' + no + '｜延誤 +' + Number(state.trainDelayInput || 0) + ' 分｜緩衝 ' + state.buffer + ' 分';
+    } else {
+      var fromN = state.from ? stopName(state.from) : '起站';
+      var toN = state.to ? stopName(state.to) : '迄站';
+      text = fromN + ' ↔ ' + toN + '｜' + state.timeFrom + '–' + state.timeTo +
+        '｜' + (dirMap[state.direction] || '雙向') + '｜緩衝 ' + state.buffer + ' 分';
+    }
+    bar.textContent = text;
+    bar.hidden = !state.formCollapsed;
+  }
+
+  function setFormCollapsed(collapsed) {
+    state.formCollapsed = !!collapsed;
+    var card = q('#formCard');
+    var btn = q('#btnToggleForm');
+    if (card) card.classList.toggle('collapsed', state.formCollapsed);
+    if (btn) {
+      btn.textContent = state.formCollapsed ? '展開條件' : '收合條件';
+      btn.setAttribute('aria-expanded', state.formCollapsed ? 'false' : 'true');
+    }
+    renderFormSummary();
+  }
+
+  function applyLayout() {
+    var ws = q('#workspace');
+    var btn = q('#btnLayout');
+    var stacked = state.layout === 'stack';
+    if (ws) ws.classList.toggle('stacked', stacked);
+    if (btn) btn.textContent = stacked ? '上下單欄' : '雙欄並列';
   }
 
   // ============================================================
@@ -1583,31 +1924,34 @@
     state.buffer = DEFAULTS.buffer;
     state.includePass = true;
     state.onlyShort = false;
+    state.chainFilter = 'all';
     state.delays = {};
     state.results = null;
+    setFormCollapsed(false);
     saveScenario();
     applyModeToForm();
     setWarn([]);
-    setStats('–', '–', '–');
-    q('#trainBody').innerHTML = '<tr class="placeholder"><td colspan="9">請設定條件後按「查詢」。</td></tr>';
+    setStats('–', '–', '–', '–', 0, 0);
+    q('#trainBody').innerHTML = '<tr class="placeholder"><td colspan="6">請設定條件後按「查詢」。</td></tr>';
     q('#chainBox').innerHTML = '<p class="placeholder">請設定條件後按「查詢」。</p>';
     q('#trainSummary').hidden = true;
     q('#trainSummary').innerHTML = '';
     renderTableHead('section');
     q('#trainCardTitle').textContent = '▌車次（依進入區間時間排序）';
-    q('#btnCsv').disabled = true;
-    q('#btnPrint').disabled = true;
+    setActionButtonsEnabled(false);
   }
 
   // 套用到所有篩選車次／清除所有延誤（§12）
-  function applyAllDelays() {
-    var v = parseInt(q('#bulkDelay').value, 10);
+  function applyAllDelays(presetVal) {
+    var v = presetVal != null ? Number(presetVal) : parseInt(q('#bulkDelay').value, 10);
     if (isNaN(v) || v < 0) { setWarn(['請先在「全部＋」輸入延誤分鐘。'], false); return; }
     if (v > 600) v = 600;
+    q('#bulkDelay').value = String(v);
     var res = state.results;
-    if (!res || !res.trains.length) { setWarn(['請先查詢。'], false); return; }
+    if (!res || !res.trains || !res.trains.length) { setWarn(['請先查詢。'], false); return; }
     res.trains.forEach(function (item) {
-      state.delays[item.train.no] = v;
+      if (v > 0) state.delays[item.train.no] = v;
+      else delete state.delays[item.train.no];
     });
     saveScenario();
     recalcChain();
@@ -1621,11 +1965,20 @@
   // ============================================================
   // 初始化
   // ============================================================
-  // 依查詢方式顯示／隱藏欄位（data-mode）
+  // 依查詢方式顯示／隱藏欄位（data-mode）並同步空狀態標題與表頭
   function applyModeToForm() {
     qa('[data-mode]').forEach(function (el) {
       el.hidden = el.getAttribute('data-mode') !== state.mode;
     });
+    if (!state.results) {
+      renderTableHead(state.mode);
+      var lbl = q('#statTrainsLabel');
+      if (lbl) lbl.textContent = state.mode === 'train' ? '乘務區段' : '受影響車次';
+      var title = q('#trainCardTitle');
+      if (title) title.textContent = state.mode === 'train'
+        ? '▌指定車次乘務明細' : '▌車次（依進入區間時間排序）';
+    }
+    renderFormSummary();
   }
 
   // 指定車次：本車延誤（快速鍵／輸入框共用）；已查詢過就即時重算
@@ -1640,6 +1993,7 @@
       else delete state.delays[state.trainNo];
     }
     saveScenario();
+    renderFormSummary();
     if (state.mode === 'train' && state.results && state.results.mode === 'train') {
       recalcChain();
     }
@@ -1657,7 +2011,9 @@
     q('#bufferMin').value = String(state.buffer);
     q('#includePass').checked = state.includePass;
     q('#onlyShort').checked = state.onlyShort;
+    applyLayout();
     applyModeToForm();
+    syncFilterButtons(null);
     // from/to 在 initStationCombos 之後套用
   }
 
@@ -1666,56 +2022,83 @@
     q('#btnReset').addEventListener('click', resetForm);
     q('#btnCsv').addEventListener('click', exportCsv);
     q('#btnPrint').addEventListener('click', function () { window.print(); });
-    q('#btnApplyAll').addEventListener('click', applyAllDelays);
+    var btnCopy = q('#btnCopyReport');
+    if (btnCopy) btnCopy.addEventListener('click', copyDispatchReport);
+    var btnToggleForm = q('#btnToggleForm');
+    if (btnToggleForm) {
+      btnToggleForm.addEventListener('click', function () { setFormCollapsed(!state.formCollapsed); });
+    }
+    var btnLayout = q('#btnLayout');
+    if (btnLayout) {
+      btnLayout.addEventListener('click', function () {
+        state.layout = state.layout === 'stack' ? 'split' : 'stack';
+        applyLayout();
+        saveScenario();
+      });
+    }
+    q('#btnApplyAll').addEventListener('click', function () { applyAllDelays(); });
+    qa('.pbtn[data-bulk-set]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        applyAllDelays(Number(this.getAttribute('data-bulk-set')));
+      });
+    });
     q('#btnClearDelays').addEventListener('click', clearAllDelays);
+    qa('#chainFilters .fbtn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        setChainFilter(this.getAttribute('data-filter'));
+      });
+    });
+    qa('.kpi-card[data-kpi-filter]').forEach(function (card) {
+      card.addEventListener('click', function () {
+        var f = this.getAttribute('data-kpi-filter');
+        setChainFilter(f === state.chainFilter && f !== 'all' ? 'all' : f);
+      });
+    });
     q('#bufferMin').addEventListener('change', function () {
       readForm();
       saveScenario();
+      renderFormSummary();
       recalcChain();
     });
     q('#includePass').addEventListener('change', function () {
       readForm();
       saveScenario();
-      computeAndRender();
+      if (state.results && state.crew) computeAndRender();
     });
     q('#onlyShort').addEventListener('change', function () {
-      readForm();
-      saveScenario();
-      renderTrains();
-      renderChains();
+      setChainFilter(this.checked ? 'short' : 'all');
     });
     q('#direction').addEventListener('change', function () {
       readForm();
       saveScenario();
-      computeAndRender();
+      renderFormSummary();
+      if (state.results && state.crew) computeAndRender();
     });
-    q('#timeFrom').addEventListener('change', function () { state.timeFrom = this.value || DEFAULTS.timeFrom; saveScenario(); });
-    q('#timeTo').addEventListener('change', function () { state.timeTo = this.value || DEFAULTS.timeTo; saveScenario(); });
+    q('#timeFrom').addEventListener('change', function () { state.timeFrom = this.value || DEFAULTS.timeFrom; saveScenario(); renderFormSummary(); });
+    q('#timeTo').addEventListener('change', function () { state.timeTo = this.value || DEFAULTS.timeTo; saveScenario(); renderFormSummary(); });
 
     // 查詢方式切換：換模式就清掉上一次結果（欄位語意不同，避免誤讀）
     qa('input[name="queryMode"]').forEach(function (radio) {
       radio.addEventListener('change', function () {
         state.mode = this.value;
         state.results = null;
+        setFormCollapsed(false);
         applyModeToForm();
         saveScenario();
         setWarn([]);
-        setStats('–', '–', '–');
-        q('#trainBody').innerHTML = '<tr class="placeholder"><td colspan="9">請設定條件後按「查詢」。</td></tr>';
+        setStats('–', '–', '–', '–', 0, 0);
+        q('#trainBody').innerHTML = '<tr class="placeholder"><td colspan="6">請設定條件後按「查詢」。</td></tr>';
         q('#chainBox').innerHTML = '<p class="placeholder">請設定條件後按「查詢」。</p>';
         q('#trainSummary').hidden = true;
         q('#trainSummary').innerHTML = '';
-        renderTableHead(state.mode);
-        q('#trainCardTitle').textContent = state.mode === 'train'
-          ? '▌指定車次乘務明細' : '▌車次（依進入區間時間排序）';
-        q('#btnCsv').disabled = true;
-        q('#btnPrint').disabled = true;
+        setActionButtonsEnabled(false);
         if (state.mode === 'train') q('#trainNo').focus();
       });
     });
     q('#trainNo').addEventListener('change', function () {
       state.trainInput = this.value;
       saveScenario();
+      renderFormSummary();
     });
     q('#trainNo').addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { e.preventDefault(); runQuery(); }
@@ -1735,7 +2118,7 @@
     loadScenario();
     applyScenarioToForm();
     setWarn([]);
-    q('#trainBody').innerHTML = '<tr class="placeholder"><td colspan="9">請設定條件後按「查詢」。</td></tr>';
+    q('#trainBody').innerHTML = '<tr class="placeholder"><td colspan="6">請設定條件後按「查詢」。</td></tr>';
     q('#chainBox').innerHTML = '<p class="placeholder">請設定條件後按「查詢」。</p>';
 
     loadTimetable().then(function () {
@@ -1750,6 +2133,7 @@
       if (scTo && comboTo) comboTo.setValue(scTo);
       state.from = comboFrom ? comboFrom.getValue() : state.from;
       state.to = comboTo ? comboTo.getValue() : state.to;
+      renderFormSummary();
       renderTtMeta();
       q('#btnQuery').disabled = false;
       // 先在背景把當日班表載起來（首次查詢就不用等）

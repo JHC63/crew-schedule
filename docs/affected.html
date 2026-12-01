@@ -21,134 +21,171 @@
       <div class="brand">
         <span class="brand-logo" aria-hidden="true">影</span>
         <div>
-          <p class="brand-sub">AFFECTED TRAINS</p>
+          <p class="brand-sub">AFFECTED TRAINS DISPATCH</p>
           <h1 class="brand-title">受影響列車</h1>
         </div>
       </div>
-      <div class="today" id="dateLine">載入中…</div>
+      <div class="topbar-right">
+        <button id="btnLayout" class="btn small layout-btn" type="button" title="切換雙欄並列／上下單欄檢視">雙欄並列</button>
+        <div class="today" id="dateLine">載入中…</div>
+      </div>
     </header>
 
-    <section class="card form-card" aria-label="查詢條件">
-      <div class="mode-switch" role="radiogroup" aria-label="查詢方式">
-        <label class="mode-opt"><input type="radio" name="queryMode" value="section" checked><span>起訖區間</span></label>
-        <label class="mode-opt"><input type="radio" name="queryMode" value="train"><span>指定車次</span></label>
-      </div>
-      <div class="form-grid">
-        <div class="field" data-mode="section">
-          <label class="field-label" for="fromStation">起站</label>
-          <div class="combo">
-            <input id="fromStation" type="text" role="combobox" aria-expanded="false"
-                   aria-controls="fromList" aria-autocomplete="list" autocomplete="off"
-                   placeholder="輸入站名或站碼" disabled>
-            <input type="hidden" id="fromStationId">
-            <ul id="fromList" class="combo-list" role="listbox" aria-label="起站" hidden></ul>
-          </div>
+    <section class="card form-card" id="formCard" aria-label="查詢條件">
+      <div class="form-head">
+        <div class="mode-switch" role="radiogroup" aria-label="查詢方式">
+          <label class="mode-opt"><input type="radio" name="queryMode" value="section" checked><span>起訖區間</span></label>
+          <label class="mode-opt"><input type="radio" name="queryMode" value="train"><span>指定車次</span></label>
         </div>
-        <div class="field" data-mode="section">
-          <label class="field-label" for="toStation">迄站</label>
-          <div class="combo">
-            <input id="toStation" type="text" role="combobox" aria-expanded="false"
-                   aria-controls="toList" aria-autocomplete="list" autocomplete="off"
-                   placeholder="輸入站名或站碼" disabled>
-            <input type="hidden" id="toStationId">
-            <ul id="toList" class="combo-list" role="listbox" aria-label="迄站" hidden></ul>
+        <div class="form-summary" id="formSummaryBar" hidden></div>
+        <button id="btnToggleForm" class="btn small ghost" type="button" aria-expanded="true">收合條件</button>
+      </div>
+      <div class="form-body" id="formBody">
+        <div class="form-grid">
+          <div class="field" data-mode="section">
+            <label class="field-label" for="fromStation">起站</label>
+            <div class="combo">
+              <input id="fromStation" type="text" role="combobox" aria-expanded="false"
+                     aria-controls="fromList" aria-autocomplete="list" autocomplete="off"
+                     placeholder="輸入站名或站碼" disabled>
+              <input type="hidden" id="fromStationId">
+              <ul id="fromList" class="combo-list" role="listbox" aria-label="起站" hidden></ul>
+            </div>
           </div>
+          <div class="field" data-mode="section">
+            <label class="field-label" for="toStation">迄站</label>
+            <div class="combo">
+              <input id="toStation" type="text" role="combobox" aria-expanded="false"
+                     aria-controls="toList" aria-autocomplete="list" autocomplete="off"
+                     placeholder="輸入站名或站碼" disabled>
+              <input type="hidden" id="toStationId">
+              <ul id="toList" class="combo-list" role="listbox" aria-label="迄站" hidden></ul>
+            </div>
+          </div>
+          <label class="field field-time" data-mode="section">
+            <span class="field-label">時段起</span>
+            <input type="time" id="timeFrom" value="14:00">
+          </label>
+          <label class="field field-time" data-mode="section">
+            <span class="field-label">時段迄</span>
+            <input type="time" id="timeTo" value="16:00">
+          </label>
+          <label class="field" data-mode="section">
+            <span class="field-label">方向</span>
+            <select id="direction">
+              <option value="both">雙向</option>
+              <option value="forward">順向（北上）</option>
+              <option value="reverse">逆向（南下）</option>
+            </select>
+          </label>
+          <label class="field" data-mode="train">
+            <span class="field-label">車次</span>
+            <input id="trainNo" type="text" autocomplete="off" placeholder="例如 114、115A、7801" list="trainNoList">
+            <datalist id="trainNoList"></datalist>
+          </label>
+          <label class="field field-train-delay" data-mode="train">
+            <span class="field-label">本車延誤</span>
+            <span class="buffer-wrap"><input type="number" id="trainDelay" value="0" min="0" max="600" step="1"> 分</span>
+            <span class="train-quick">
+              <button type="button" class="tqbtn" data-train-add="5">+5</button>
+              <button type="button" class="tqbtn" data-train-add="10">+10</button>
+              <button type="button" class="tqbtn" data-train-add="15">+15</button>
+              <button type="button" class="tqbtn" data-train-add="30">+30</button>
+            </span>
+          </label>
+          <label class="field field-buffer">
+            <span class="field-label">緩衝時間</span>
+            <span class="buffer-wrap"><input type="number" id="bufferMin" value="10" min="0" max="120" step="1"> 分</span>
+          </label>
         </div>
-        <label class="field field-time" data-mode="section">
-          <span class="field-label">時段起</span>
-          <input type="time" id="timeFrom" value="14:00">
-        </label>
-        <label class="field field-time" data-mode="section">
-          <span class="field-label">時段迄</span>
-          <input type="time" id="timeTo" value="16:00">
-        </label>
-        <label class="field" data-mode="section">
-          <span class="field-label">方向</span>
-          <select id="direction">
-            <option value="both">雙向</option>
-            <option value="forward">順向（北上）</option>
-            <option value="reverse">逆向（南下）</option>
-          </select>
-        </label>
-        <label class="field" data-mode="train">
-          <span class="field-label">車次</span>
-          <input id="trainNo" type="text" autocomplete="off" placeholder="例如 114、115A" list="trainNoList">
-          <datalist id="trainNoList"></datalist>
-        </label>
-        <label class="field field-train-delay" data-mode="train">
-          <span class="field-label">本車延誤</span>
-          <span class="buffer-wrap"><input type="number" id="trainDelay" value="0" min="0" max="600" step="1"> 分</span>
-          <span class="train-quick">
-            <button type="button" class="tqbtn" data-train-add="5">+5</button>
-            <button type="button" class="tqbtn" data-train-add="10">+10</button>
-            <button type="button" class="tqbtn" data-train-add="15">+15</button>
-            <button type="button" class="tqbtn" data-train-add="30">+30</button>
-          </span>
-        </label>
-        <label class="field field-buffer">
-          <span class="field-label">緩衝時間</span>
-          <span class="buffer-wrap"><input type="number" id="bufferMin" value="10" min="0" max="120" step="1"> 分</span>
-        </label>
+        <div class="form-row switches">
+          <label class="switch" data-mode="section"><input type="checkbox" id="includePass" checked><span>包含通過未停靠（推估）</span></label>
+          <label class="switch"><input type="checkbox" id="onlyShort"><span>只看緩衝時間不足</span></label>
+        </div>
+        <div class="form-actions">
+          <button id="btnQuery" class="btn primary" type="button" disabled>查詢</button>
+          <button id="btnReset" class="btn" type="button">重置</button>
+          <span class="spacer"></span>
+          <button id="btnCopyReport" class="btn" type="button" disabled title="複製精簡文字，直接貼入 LINE 群組通報">複製通報</button>
+          <button id="btnCsv" class="btn" type="button" disabled>匯出 CSV</button>
+          <button id="btnPrint" class="btn" type="button" disabled>列印</button>
+        </div>
+        <p class="tt-meta" id="ttMeta"></p>
       </div>
-      <div class="form-row switches">
-        <label class="switch" data-mode="section"><input type="checkbox" id="includePass" checked><span>包含通過未停靠（推估）</span></label>
-        <label class="switch"><input type="checkbox" id="onlyShort"><span>只看緩衝時間不足</span></label>
-      </div>
-      <div class="form-actions">
-        <button id="btnQuery" class="btn primary" type="button" disabled>查詢</button>
-        <button id="btnReset" class="btn" type="button">重置</button>
-        <span class="spacer"></span>
-        <button id="btnCsv" class="btn" type="button" disabled>匯出 CSV</button>
-        <button id="btnPrint" class="btn" type="button" disabled>列印</button>
-      </div>
-      <p class="tt-meta" id="ttMeta"></p>
       <p class="query-status" id="queryStatus" aria-live="polite"></p>
     </section>
 
     <div id="warnBox" class="warnbox" hidden role="alert"></div>
 
-    <section class="card" aria-label="統計">
-      <div class="stats">
-        <span class="stat"><span id="statTrainsLabel">受影響車次</span> <b id="statTrains">–</b></span>
-        <span class="sep" aria-hidden="true">｜</span>
-        <span class="stat">受影響車長 <b id="statCrew">–</b></span>
-        <span class="sep" aria-hidden="true">｜</span>
-        <span class="stat">緩衝時間不足 <b id="statShort">–</b></span>
-      </div>
+    <section class="kpi-grid" aria-label="即時風險統計">
+      <button type="button" class="kpi-card kpi-neutral" data-kpi-filter="all" title="顯示全部影響鏈">
+        <span class="kpi-label" id="statTrainsLabel">受影響車次</span>
+        <b class="kpi-val" id="statTrains">–</b>
+      </button>
+      <button type="button" class="kpi-card kpi-neutral" data-kpi-filter="all" title="顯示全部影響鏈">
+        <span class="kpi-label">受影響車長</span>
+        <b class="kpi-val" id="statCrew">–</b>
+      </button>
+      <button type="button" class="kpi-card kpi-danger" id="kpiMissed" data-kpi-filter="missed" title="點選只看趕不上（需立即調度）">
+        <span class="kpi-label">趕不上（需調度）</span>
+        <b class="kpi-val" id="statMissed">–</b>
+      </button>
+      <button type="button" class="kpi-card kpi-warn" id="kpiShort" data-kpi-filter="short" title="點選切換只看緩衝不足（含趕不上）">
+        <span class="kpi-label">緩衝時間不足</span>
+        <b class="kpi-val" id="statShort">–</b>
+        <span class="kpi-sub" id="statShortSub"></span>
+      </button>
     </section>
 
-    <section class="card">
-      <div class="card-title-row">
-        <h2 class="card-title" id="trainCardTitle">▌車次（依進入區間時間排序）</h2>
-        <div class="bulk-tools" data-mode="section">
-          <span class="bulk-label">全部＋</span>
-          <input type="number" id="bulkDelay" min="0" max="600" step="1" value="10">
-          <span class="bulk-unit">分</span>
-          <button id="btnApplyAll" class="btn small" type="button">套用到所有篩選車次</button>
-          <button id="btnClearDelays" class="btn small" type="button">清除所有延誤</button>
+    <div class="workspace" id="workspace">
+      <section class="card trains-card">
+        <div class="card-title-row">
+          <h2 class="card-title" id="trainCardTitle">▌車次（依進入區間時間排序）</h2>
+          <div class="bulk-tools" data-mode="section">
+            <span class="bulk-presets" aria-label="快速全部延誤">
+              <button type="button" class="pbtn" data-bulk-set="15">全+15</button>
+              <button type="button" class="pbtn" data-bulk-set="30">全+30</button>
+              <button type="button" class="pbtn" data-bulk-set="60">全+60</button>
+              <button type="button" class="pbtn" data-bulk-set="90">全+90</button>
+            </span>
+            <span class="bulk-sep" aria-hidden="true"></span>
+            <span class="bulk-label">全部＋</span>
+            <input type="number" id="bulkDelay" min="0" max="600" step="1" value="10">
+            <span class="bulk-unit">分</span>
+            <button id="btnApplyAll" class="btn small" type="button">套用</button>
+            <button id="btnClearDelays" class="btn small" type="button">清除</button>
+          </div>
         </div>
-      </div>
-      <div id="trainSummary" class="train-summary" hidden></div>
-      <div class="table-wrap">
-        <table class="grid" id="trainTable">
-          <thead id="trainHead">
-            <tr>
-              <th>車次</th><th>車種</th><th>方向</th><th>起訖</th><th>進入</th><th>離開</th><th>延誤</th><th>車長</th><th>狀態</th>
-            </tr>
-          </thead>
-          <tbody id="trainBody">
-            <tr class="placeholder"><td colspan="9">請設定條件後按「查詢」。</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+        <div id="trainSummary" class="train-summary" hidden></div>
+        <div class="table-wrap">
+          <table class="grid" id="trainTable">
+            <thead id="trainHead">
+              <tr>
+                <th>車次</th><th>行駛區間</th><th>進入／離開</th><th>延誤（分）</th><th>車長與連動</th><th>狀態</th>
+              </tr>
+            </thead>
+            <tbody id="trainBody">
+              <tr class="placeholder"><td colspan="6">請設定條件後按「查詢」。</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
-    <section class="card">
-      <h2 class="card-title">▌影響鏈</h2>
-      <div id="chainBox">
-        <p class="placeholder">請設定條件後按「查詢」。</p>
-      </div>
-    </section>
+      <section class="card chain-card">
+        <div class="card-title-row">
+          <h2 class="card-title" id="chainCardTitle">▌影響鏈（依風險置頂）</h2>
+          <div class="chain-filters" id="chainFilters" role="tablist" aria-label="影響鏈篩選">
+            <button type="button" class="fbtn active" data-filter="all">全部</button>
+            <button type="button" class="fbtn" data-filter="missed">趕不上</button>
+            <button type="button" class="fbtn" data-filter="short">不足</button>
+            <button type="button" class="fbtn" data-filter="manual">需確認</button>
+          </div>
+        </div>
+        <div id="chainBox">
+          <p class="placeholder">請設定條件後按「查詢」。</p>
+        </div>
+      </section>
+    </div>
 
     <footer class="foot">
       延誤情境只存在此瀏覽器的 localStorage，不會上傳；查詢結果供通報參考，發車判斷以行車系統為準。
