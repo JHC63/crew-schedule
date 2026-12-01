@@ -393,6 +393,7 @@ table.grid td.c-no { white-space: nowrap; }
 .c-run { white-space: nowrap; font-size: 13.5px; color: var(--ink-2); }
 .c-time { white-space: nowrap; font-family: var(--mono); font-size: 13.5px; }
 .c-time .t-arrow { color: var(--muted-2); margin: 0 3px; font-family: var(--font); }
+.time-sub { margin-top: 2px; font-family: var(--font); }
 
 /* 行級災情邊條 */
 table.grid tr.row-missed td:first-child { box-shadow: inset 4px 0 0 var(--red); }
@@ -528,9 +529,17 @@ table.grid tr.deadhead-sep td {
 }
 .qbtn:hover { background: var(--green-soft); color: var(--green-deep); }
 
-/* ---------- 車長欄／推估時間／表內連動警告 ---------- */
-.c-crew { min-width: 170px; }
-.crew-row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin: 2px 0; }
+/* ---------- 車長欄／影響狀態欄（1 對 1 水平對齊） ---------- */
+.c-crew, .c-status { white-space: nowrap; }
+.crew-row, .status-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  white-space: nowrap;
+}
+.crew-row + .crew-row,
+.status-row + .status-row { margin-top: 3px; }
 .crew-link {
   color: var(--blue); font-weight: 600;
   border-bottom: 1px dashed var(--blue);

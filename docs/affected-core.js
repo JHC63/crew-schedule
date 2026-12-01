@@ -262,11 +262,55 @@
     return null;
   }
 
+  // ---------- 山線／海線判別（避免山線車誤中海線區間、海線車誤中山線區間，並消除內插分母灌水） ----------
+  // TDX 站碼：海線 2110(談文)～2260(追分)；山線 3140(造橋)～3350(成功)；竹南(1250)與彰化(3360)為兩線交會站（歸 0）
+  function stationLine(id) {
+    var s = String(id || '');
+    if (s >= '2110' && s <= '2260') return 2;
+    if (s >= '3140' && s <= '3350') return 1;
+    return 0;
+  }
+  function trainLineOf(train) {
+    if (train && (train.line === 1 || train.line === 2 || train.line === 3)) return train.line;
+    var has1 = false, has2 = false;
+    var stops = (train && train.stops) || [];
+    for (var i = 0; i < stops.length; i++) {
+      var l = stationLine(stops[i][0]);
+      if (l === 1) has1 = true;
+      else if (l === 2) has2 = true;
+    }
+    if (has1 && has2) return 3;
+    if (has1) return 1;
+    if (has2) return 2;
+    return 0;
+  }
+  // 排除「另一支線」站數後的有效沿線位置（只用於內插比例，不影響原本 posById 的站序比較）
+  function makeEffPos(posById, excludeLine) {
+    if (excludeLine !== 1 && excludeLine !== 2) {
+      return function (id) { return posById[id]; };
+    }
+    var exCount = 0, exMax = -Infinity;
+    var keys = Object.keys(posById);
+    for (var i = 0; i < keys.length; i++) {
+      if (stationLine(keys[i]) === excludeLine) {
+        exCount++;
+        if (posById[keys[i]] > exMax) exMax = posById[keys[i]];
+      }
+    }
+    if (!exCount) return function (id) { return posById[id]; };
+    return function (id) {
+      var p = posById[id];
+      if (p == null) return null;
+      return p > exMax ? (p - exCount) : p;
+    };
+  }
+
   // ---------- L1：列車在 [fromId, toId] 區間的進入／離開 ----------
   // 進入端／離開端依列車行進方向決定（停靠序列先遇到誰），不固定表單左右（§5 Step 2.2）。
   // 端點不停靠 → 內插推估，標 enterStop/exitStop = false（§7）。
   // 方向（2026/11/27）：以「區間進入端→離開端」的站序判定（enterPos < exitPos ＝ 站序遞增＝南下），
   // **不用全車首末站**——554 潮州→花蓮，但彰化–嘉義這一段是北上（順向）。
+  // 山海線（2026/12/01）：山線車不經海線站、海線車不經山線站，內插時並排除另一支線站數。
   // 回傳 { enter, exit, enterStop, exitStop, south, enterPos, exitPos, approx: { enter?, exit? } } 或 null（不經過）。
   function traverseSection(train, fromId, toId, posById, nameOf) {
     var stops = train.stops;
@@ -275,12 +319,20 @@
     if (fromId === toId) return null;
     var n = stops.length;
     if (n < 2) return null;
+    var tLine = trainLineOf(train);
+    var fLine = stationLine(fromId);
+    var eLine = stationLine(toId);
+    if (tLine === 1 && (fLine === 2 || eLine === 2)) return null;
+    if (tLine === 2 && (fLine === 1 || eLine === 1)) return null;
+    if (tLine === 0 && fLine !== 0 && eLine !== 0 && fLine !== eLine) return null;
+    var effPosOf = makeEffPos(posById, tLine === 1 ? 2 : (tLine === 2 ? 1 : 0));
     var stopPos = new Array(n);
     for (var i = 0; i < n; i++) {
-      var p = posById[stops[i][0]];
+      var p = effPosOf(stops[i][0]);
       if (p == null) return null;
       stopPos[i] = p;
     }
+    var epFrom = effPosOf(fromId), epTo = effPosOf(toId);
     var iFrom = -1, iTo = -1;
     for (var j = 0; j < n; j++) {
       if (stops[j][0] === fromId && iFrom < 0) iFrom = j;
@@ -299,8 +351,8 @@
       // 一端（或兩端）不停靠 → 內插（§7）。誰先到＝進入端：路線可能折返
       // （554 彰化–嘉義是北上、七堵之後轉東線），站序不可靠，用時間比——
       // 停靠端比「開車時間」，非停靠端用內插通過時間。
-      var depFrom = iFrom >= 0 ? stops[iFrom][2] : interpolateAt(stops, stopPos, pFrom);
-      var depTo = iTo >= 0 ? stops[iTo][2] : interpolateAt(stops, stopPos, pTo);
+      var depFrom = iFrom >= 0 ? stops[iFrom][2] : interpolateAt(stops, stopPos, epFrom);
+      var depTo = iTo >= 0 ? stops[iTo][2] : interpolateAt(stops, stopPos, epTo);
       if (iFrom < 0 && depFrom == null) return null;
       if (iTo < 0 && depTo == null) return null;
       fromIsEnter = depFrom <= depTo;
@@ -309,8 +361,8 @@
                          : (iFrom >= 0 ? stops[iFrom][1] : depFrom);
       enterStop = fromIsEnter ? iFrom >= 0 : iTo >= 0;
       exitStop = fromIsEnter ? iTo >= 0 : iFrom >= 0;
-      if (!enterStop) approx.enter = passInfo(stops, stopPos, fromIsEnter ? pFrom : pTo, nameOf);
-      if (!exitStop) approx.exit = passInfo(stops, stopPos, fromIsEnter ? pTo : pFrom, nameOf);
+      if (!enterStop) approx.enter = passInfo(stops, stopPos, fromIsEnter ? epFrom : epTo, nameOf);
+      if (!exitStop) approx.exit = passInfo(stops, stopPos, fromIsEnter ? epTo : epFrom, nameOf);
     }
     var enterPos = fromIsEnter ? pFrom : pTo;
     var exitPos = fromIsEnter ? pTo : pFrom;
@@ -537,6 +589,8 @@
     orderLegs: orderLegs,
     buildTrainFromSegments: buildTrainFromSegments,
     makeIndex: makeIndex,
+    stationLine: stationLine,
+    trainLineOf: trainLineOf,
     interpolateAt: interpolateAt,
     passInfo: passInfo,
     traverseSection: traverseSection,

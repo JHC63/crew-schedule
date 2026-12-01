@@ -321,7 +321,8 @@ const selftestScript = `<script>
     step('頁面就緒', function () {
       T('S01 __AFFECTED_READY__', window.__AFFECTED_READY__ === true);
       T('S02 零 JS 錯誤', window.__ERRORS__.length === 0, window.__ERRORS__.join('；'));
-      T('S03 時刻表 meta 已渲染', /車次 13 筆/.test(q('#ttMeta').textContent));
+      T('S03 精簡介面已移除推估／只看不足勾選框與時刻表 meta 列',
+        !q('#includePass') && !q('#onlyShort') && !q('#ttMeta'));
       T('S04 起站 combobox 未鎖定、點一下列 6 站', (function () {
         var el = q('#fromStation');
         el.click();
@@ -385,18 +386,24 @@ const selftestScript = `<script>
         findRow('303').querySelector('.delay-input').value === '20');
       q('#btnClearDelays').click();
     });
-    step('推估開關／只看不足', function () {
-      setChecked('#includePass', false);   // 201 排除
-      T('S28 不含推估 → 車次＝4', stats().t === '4', '實際 ' + stats().t);
-      T('S29 不含推估 → 車長＝4（阿美移除）', stats().c === '4', '實際 ' + stats().c);
-      setChecked('#includePass', true);
-      T('S30 恢復推估 → 車次＝5', stats().t === '5', '實際 ' + stats().t);
+    step('影響狀態欄對齊與膠囊篩選', function () {
+      var r301 = findRow('301');
+      var r201 = findRow('201');
+      T('S28 車長欄只放車長、影響狀態欄放「受影響／上車延誤」（不再出現矛盾的「正常」）',
+        !!r301 &&
+        r301.querySelector('.c-crew').textContent.indexOf('受影響') < 0 &&
+        r301.querySelector('.c-status').textContent.indexOf('受影響') >= 0 &&
+        r301.querySelector('.c-status').textContent.indexOf('正常') < 0);
+      T('S29 通過列車 201 在時間欄顯示「通過推估」而非擠在狀態欄',
+        !!r201 && r201.querySelector('.c-time').textContent.indexOf('通過推估') >= 0);
       clickQuick('301', 10);               // 只延誤 301 → 小林鏈：緩衝 14−10=4 → 不足
-      setChecked('#onlyShort', true);
-      T('S31 只看不足 → 影響鏈 1 個區塊（小林）', document.querySelectorAll('.chain-block').length === 1 &&
+      q('#chainFilters .fbtn[data-filter="short"]').click();
+      T('S30 點「不足」篩選膠囊 → 影響鏈 1 個區塊（小林）', document.querySelectorAll('.chain-block').length === 1 &&
         chainText().indexOf('小林') >= 0,
         '實際 ' + document.querySelectorAll('.chain-block').length);
-      setChecked('#onlyShort', false);
+      T('S31 表內影響狀態欄顯示緩衝不足警訊',
+        findRow('301').querySelector('.c-status').textContent.indexOf('緩衝 4分') >= 0);
+      q('#chainFilters .fbtn[data-filter="all"]').click();
       q('#btnClearDelays').click();
     });
     step('車長姓名點選跳影響鏈', function () {
@@ -408,12 +415,11 @@ const selftestScript = `<script>
       var blk = document.querySelector('.chain-block.chain-flash');
       T('S36 點按後對應影響鏈區塊顯目顯示', !!blk &&
         blk.getAttribute('data-name') === '小林' && blk.getAttribute('data-train') === '301');
-      setChecked('#onlyShort', true);   // 無延誤 → 全部被過濾
-      T('S36b onlyShort 開啟後區塊被過濾', document.querySelectorAll('.chain-block').length === 0);
+      q('#chainFilters .fbtn[data-filter="short"]').click();   // 無延誤 → 全部被過濾
+      T('S36b 篩選不足開啟後區塊被過濾', document.querySelectorAll('.chain-block').length === 0);
       findRow('301').querySelector('.crew-link').click();   // 點按 → 自動解除過濾
-      T('S37 過濾時點按車長會解除過濾並顯示', !!document.querySelector('.chain-block.chain-flash') &&
-        q('#onlyShort').checked === false);
-      setChecked('#onlyShort', false);
+      T('S37 過濾時點按車長會自動解除過濾並顯示', !!document.querySelector('.chain-block.chain-flash') &&
+        q('#chainFilters .fbtn[data-filter="all"]').classList.contains('active'));
     });
     step('localStorage 情境', function () {
       var raw = null;

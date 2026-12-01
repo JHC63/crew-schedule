@@ -613,6 +613,47 @@ const repOk = CORE.formatDispatchReport({
 ok('25k 指定車次無危機時顯示綠燈摘要', repOk.indexOf('【指定車次影響通報】') >= 0 && repOk.indexOf('🟢 目前無緩衝不足或趕不上情形') >= 0);
 
 // ============================================================
+// 26. 2026/12/01：山線／海線分離與支線內插修正
+// ============================================================
+const STATIONS_MC = [
+  { id: '1250', name: '竹南', pos: 0 },
+  { id: '2200', name: '大甲', pos: 1 },
+  { id: '2230', name: '沙鹿', pos: 2 },
+  { id: '3160', name: '苗栗', pos: 3 },
+  { id: '3230', name: '豐原', pos: 4 },
+  { id: '3300', name: '臺中', pos: 5 },
+  { id: '3360', name: '彰化', pos: 6 },
+  { id: '3410', name: '員林', pos: 7 }
+];
+const IDX_MC = CORE.makeIndex(STATIONS_MC);
+const nameOfMC = (id) => { const s = STATIONS_MC.find((x) => x.id === id); return s ? s.name : id; };
+// 山線車：竹南 10:00 → 苗栗 10:15 → 臺中 10:45 → 彰化 11:00
+const T_MTN = {
+  no: '114', line: 1, stops: [
+    ['1250', 600, 600], ['3160', 615, 615], ['3300', 645, 645], ['3360', 660, 660]
+  ]
+};
+// 海線車：員林 16:40 → 沙鹿 17:20 → 竹南 18:00（不停彰化，彰化在 員林 與 沙鹿 之間）
+const T_COAST = {
+  no: '554', line: 2, stops: [
+    ['3410', 1000, 1000], ['2230', 1040, 1040], ['1250', 1080, 1080]
+  ]
+};
+eq('26a stationLine 2200(大甲)＝2(海線)', CORE.stationLine('2200'), 2);
+eq('26b stationLine 3300(臺中)＝1(山線)', CORE.stationLine('3300'), 1);
+eq('26c stationLine 3360(彰化)＝0(交會站)', CORE.stationLine('3360'), 0);
+eq('26d 山線車 114 查海線大甲–沙鹿 → null（不誤判通過）',
+  CORE.traverseSection(T_MTN, '2200', '2230', IDX_MC.posById, nameOfMC), null);
+eq('26e 海線車 554 查山線苗栗–臺中 → null（不誤判通過）',
+  CORE.traverseSection(T_COAST, '3160', '3300', IDX_MC.posById, nameOfMC), null);
+const tvCoastCH = CORE.traverseSection(T_COAST, '3410', '3360', IDX_MC.posById, nameOfMC);
+// 排除山線 3 站後：沙鹿 effPos=2、彰化 effPos=3、員林 effPos=4 → 彰化正好在 員林(1000) 與 沙鹿(1040) 中點＝1020！
+eq('26f 海線車 554 員林→彰化內插排除山線站數後為中點 1020（非扭曲值）', tvCoastCH && tvCoastCH.exit, 1020);
+const tvMtnFY = CORE.traverseSection(T_MTN, '3160', '3230', IDX_MC.posById, nameOfMC);
+// 山線 苗栗(eff 1) 615 → 臺中(eff 3) 645，豐原(eff 2) 正好中點＝630
+eq('26g 山線車 114 苗栗→豐原內插正確＝630', tvMtnFY && tvMtnFY.exit, 630);
+
+// ============================================================
 // 結果
 // ============================================================
 console.log('PASS ' + pass + ' / FAIL ' + fail);

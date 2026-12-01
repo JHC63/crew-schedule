@@ -92,7 +92,8 @@ function stopsToMinutes(stopTimes) {
     let arr = aRaw + off;
     while (arr < prev) { off += 1440; arr = aRaw + off; }
     let dep = dRaw + off;
-    if (dep < arr) { off += 1440; arr = aRaw + off; dep = dRaw + off; }
+    // 同站跨午夜（例：高雄 23:52 到、00:01 開）：只對 dep 跨日，不可回頭把 arr 也 +1440
+    while (dep < arr) { off += 1440; dep = dRaw + off; }
     out.push([String(s.StationID), arr, dep]);
     prev = dep;
   }
@@ -243,6 +244,7 @@ for (const [no, tLegs] of legGroups) {
     no: no,
     type: (info.TrainTypeName && info.TrainTypeName.Zh_tw) || '',
     typeCode: String(info.TrainTypeCode || ''),
+    line: Number(info.TripLine) || 0,   // 0=不經山海線、1=山線、2=海線、3=成追線
     headsign: info.TripHeadSign || '',
     extraTrain: info.ExtraTrainFlag === 1,
     serviceDay: serviceDayOf(t.ServiceDay || {}),
@@ -366,7 +368,7 @@ let versionStr = '';
 if (fs.existsSync(CONFIG_PATH)) {
   let cfg = fs.readFileSync(CONFIG_PATH, 'utf8');
   versionStr = dateOnly(meta.srcUpdateTime).replace(/-/g, '') + 'T' +
-    String(meta.srcUpdateTime).slice(11, 19).replace(/:/g, '') + '-n' + trains.length;
+    String(meta.srcUpdateTime).slice(11, 19).replace(/:/g, '') + '-n' + trains.length + 'l';
   if (/TIMETABLE_VERSION\s*:/.test(cfg)) {
     cfg = cfg.replace(/TIMETABLE_VERSION\s*:\s*'[^']*'/, "TIMETABLE_VERSION: '" + versionStr + "'");
   } else {
