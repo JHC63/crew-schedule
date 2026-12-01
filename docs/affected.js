@@ -23,7 +23,7 @@
   var TT_URL = 'data/timetable.json' + (TT_VERSION ? '?v=' + encodeURIComponent(TT_VERSION) : '');
 
   var WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
-  var DEFAULTS = { timeFrom: '14:00', timeTo: '16:00', buffer: 10, from: '彰化', to: '嘉義' };
+  var DEFAULTS = { buffer: 10, from: '彰化', to: '嘉義' };
   var STAFF_BATCH = 10;          // staffSchedule names[] 一次最多 10 人（§5 Step 1）
   var STAFF_CONCURRENCY = 4;     // 批次並行數
   var SCENARIO_KEY = 'crew-schedule:affected:v1';
@@ -52,7 +52,7 @@
     trainDelayInput: 0,       // 指定車次：本車延誤輸入
     trainMatchNote: '',       // 指定車次：自動對到 A/B 迴送的提示
     from: '', to: '',
-    timeFrom: DEFAULTS.timeFrom, timeTo: DEFAULTS.timeTo,
+    timeFrom: nowTaipeiHM(), timeTo: '',
     direction: 'both',
     buffer: DEFAULTS.buffer,
     includePass: true,
@@ -80,6 +80,23 @@
       var d = new Date();
       return d.getFullYear() + '-' + CORE.pad2(d.getMonth() + 1) + '-' + CORE.pad2(d.getDate());
     }
+  }
+  // 台北時區現在時間（24 小時制 HH:MM，00:00～23:59）
+  function nowTaipeiHM() {
+    try {
+      var parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+      }).formatToParts(new Date());
+      var hh = '', mm = '';
+      parts.forEach(function (p) {
+        if (p.type === 'hour') hh = p.value;
+        if (p.type === 'minute') mm = p.value;
+      });
+      if (hh === '24') hh = '00';
+      if (hh && mm) return CORE.pad2(Number(hh)) + ':' + CORE.pad2(Number(mm));
+    } catch (e) { /* fallback */ }
+    var d = new Date();
+    return CORE.pad2(d.getHours()) + ':' + CORE.pad2(d.getMinutes());
   }
   function parseHM(s) { return CORE.parseHM(s); }
   function fmtMin(min) { return CORE.fmtMin(min); }
@@ -412,8 +429,14 @@
       if (sc.buffer != null) state.buffer = sc.buffer;
       if (sc.from) state.from = sc.from;
       if (sc.to) state.to = sc.to;
-      if (sc.timeFrom) state.timeFrom = sc.timeFrom;
-      if (sc.timeTo) state.timeTo = sc.timeTo;
+      if (typeof sc.timeFrom === 'string') {
+        var nf = CORE.normalizeTime24(sc.timeFrom, false);
+        if (nf) state.timeFrom = nf;
+      }
+      if (typeof sc.timeTo === 'string') {
+        var nt = CORE.normalizeTime24(sc.timeTo, true);
+        state.timeTo = nt != null ? nt : '';
+      }
       if (sc.direction === 'south') state.direction = 'reverse';
       else if (sc.direction === 'north') state.direction = 'forward';
       else if (sc.direction) state.direction = sc.direction;
@@ -560,6 +583,26 @@
   // ============================================================
   // 查詢主流程（bootstrap／staffSchedule 載入後全在本地計算）
   // ============================================================
+  // 24 小時制時間欄位正規化（合法時同步回寫 HH:MM，錯誤時保留原文供防呆提示）
+  function syncTimeField(sel, allow2400) {
+    var el = q(sel);
+    if (!el) return '';
+    var raw = el.value;
+    var norm = CORE.normalizeTime24(raw, allow2400);
+    if (norm === '') {
+      el.value = '';
+      el.classList.remove('input-invalid');
+      return '';
+    }
+    if (norm != null) {
+      el.value = norm;
+      el.classList.remove('input-invalid');
+      return norm;
+    }
+    el.classList.add('input-invalid');
+    return String(raw || '').trim();
+  }
+
   function readForm() {
     state.mode = q('input[name="queryMode"]:checked').value;
     var buf = parseInt(q('#bufferMin').value, 10);
@@ -572,13 +615,16 @@
     }
     state.from = comboFrom ? comboFrom.resolveTyped() : q('#fromStationId').value;
     state.to = comboTo ? comboTo.resolveTyped() : q('#toStationId').value;
-    state.timeFrom = q('#timeFrom').value || DEFAULTS.timeFrom;
-    state.timeTo = q('#timeTo').value || DEFAULTS.timeTo;
+    state.timeFrom = syncTimeField('#timeFrom', false);
+    state.timeTo = syncTimeField('#timeTo', true);
     state.direction = q('#direction').value;
   }
 
   function validateForm() {
     var problems = [];
+    var elFrom = q('#timeFrom'), elTo = q('#timeTo');
+    if (elFrom) elFrom.classList.remove('input-invalid');
+    if (elTo) elTo.classList.remove('input-invalid');
     if (!state.tt) problems.push('時刻表未載入');
     if (state.mode === 'train') {
       if (!state.trainInput || !state.trainInput.trim()) problems.push('請輸入車次');
@@ -586,9 +632,33 @@
     }
     if (!state.from || !state.to) problems.push('請選擇起站與迄站');
     if (state.from && state.from === state.to) problems.push('起站與迄站不能相同');
-    var t1 = parseHM(state.timeFrom);
-    var t2 = parseHM(state.timeTo);
-    if (t1 == null || t2 == null || t1 >= t2) problems.push('時段起必須早於時段迄');
+
+    var nFrom = CORE.normalizeTime24(state.timeFrom, false);
+    var nTo = CORE.normalizeTime24(state.timeTo, true);
+    var t1 = null, t2 = null;
+    if (!state.timeFrom) {
+      problems.push('請輸入時段起（24 小時制，例 14:00）');
+      if (elFrom) elFrom.classList.add('input-invalid');
+    } else if (nFrom == null) {
+      problems.push('時段起格式錯誤，請輸入 24 小時制 HH:MM（00:00～23:59）');
+      if (elFrom) elFrom.classList.add('input-invalid');
+    } else {
+      t1 = parseHM(nFrom);
+    }
+    if (!state.timeTo) {
+      problems.push('請輸入時段迄（24 小時制，例 16:00）');
+      if (elTo) elTo.classList.add('input-invalid');
+    } else if (nTo == null) {
+      problems.push('時段迄格式錯誤，請輸入 24 小時制 HH:MM（00:00～23:59 或 24:00）');
+      if (elTo) elTo.classList.add('input-invalid');
+    } else {
+      t2 = parseHM(nTo);
+    }
+    if (t1 != null && t2 != null && t1 >= t2) {
+      problems.push('時段起必須早於時段迄');
+      if (elFrom) elFrom.classList.add('input-invalid');
+      if (elTo) elTo.classList.add('input-invalid');
+    }
     return problems;
   }
 
@@ -624,6 +694,8 @@
     var problems = validateForm();
     if (problems.length) {
       setWarn(['查詢條件有誤：' + problems.join('；')], false);
+      var bad = q('.input-invalid');
+      if (bad && bad.focus) bad.focus();
       return;
     }
     setWarn([]);
@@ -1881,7 +1953,7 @@
     } else {
       var fromN = state.from ? stopName(state.from) : '起站';
       var toN = state.to ? stopName(state.to) : '迄站';
-      text = fromN + ' ↔ ' + toN + '｜' + state.timeFrom + '–' + state.timeTo +
+      text = fromN + ' ↔ ' + toN + '｜' + (state.timeFrom || '--:--') + '–' + (state.timeTo || '未填') +
         '｜' + (dirMap[state.direction] || '雙向') + '｜緩衝 ' + state.buffer + ' 分';
     }
     bar.textContent = text;
@@ -1927,12 +1999,15 @@
       state.from = d.from;
       state.to = d.to;
     }
-    q('#timeFrom').value = DEFAULTS.timeFrom;
-    q('#timeTo').value = DEFAULTS.timeTo;
+    var nowHM = nowTaipeiHM();
+    q('#timeFrom').value = nowHM;
+    q('#timeTo').value = '';
+    q('#timeFrom').classList.remove('input-invalid');
+    q('#timeTo').classList.remove('input-invalid');
     q('#direction').value = 'both';
     q('#bufferMin').value = String(DEFAULTS.buffer);
-    state.timeFrom = DEFAULTS.timeFrom;
-    state.timeTo = DEFAULTS.timeTo;
+    state.timeFrom = nowHM;
+    state.timeTo = '';
     state.direction = 'both';
     state.buffer = DEFAULTS.buffer;
     state.includePass = true;
@@ -2077,8 +2152,43 @@
       renderFormSummary();
       if (state.results && state.crew) computeAndRender();
     });
-    q('#timeFrom').addEventListener('change', function () { state.timeFrom = this.value || DEFAULTS.timeFrom; saveScenario(); renderFormSummary(); });
-    q('#timeTo').addEventListener('change', function () { state.timeTo = this.value || DEFAULTS.timeTo; saveScenario(); renderFormSummary(); });
+    function bindTimeInput(sel, key, allow2400) {
+      var el = q(sel);
+      if (!el) return;
+      el.addEventListener('input', function () {
+        this.classList.remove('input-invalid');
+      });
+      function commit() {
+        var val = syncTimeField(sel, allow2400);
+        state[key] = val;
+        saveScenario();
+        renderFormSummary();
+      }
+      el.addEventListener('change', commit);
+      el.addEventListener('blur', commit);
+      el.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); runQuery(); }
+      });
+    }
+    bindTimeInput('#timeFrom', 'timeFrom', false);
+    bindTimeInput('#timeTo', 'timeTo', true);
+    qa('.time-qbtn[data-dur-add]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var add = Number(this.getAttribute('data-dur-add')) || 0;
+        var baseStr = CORE.normalizeTime24(q('#timeFrom').value, false) || nowTaipeiHM();
+        q('#timeFrom').value = baseStr;
+        q('#timeFrom').classList.remove('input-invalid');
+        state.timeFrom = baseStr;
+        var baseMin = parseHM(baseStr);
+        var endMin = Math.min(1440, (baseMin != null ? baseMin : 0) + add);
+        var endStr = endMin === 1440 ? '24:00' : fmtMin(endMin);
+        q('#timeTo').value = endStr;
+        q('#timeTo').classList.remove('input-invalid');
+        state.timeTo = endStr;
+        saveScenario();
+        renderFormSummary();
+      });
+    });
 
     // 查詢方式切換：換模式就清掉上一次結果（欄位語意不同，避免誤讀）
     qa('input[name="queryMode"]').forEach(function (radio) {

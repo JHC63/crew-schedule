@@ -164,9 +164,20 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   color: var(--ink);
 }
 .field select:focus, .field input:focus { outline: 2px solid var(--green-soft); border-color: var(--green); }
+.field input.input-invalid { border-color: var(--red); background: #fff8f7; }
+.field input.input-invalid:focus { outline: 2px solid var(--red-soft); border-color: var(--red); }
 .buffer-wrap { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .buffer-wrap input { flex: 1; min-width: 0; }
-.field-time input { font-variant-numeric: tabular-nums; }
+.field-time input { font-variant-numeric: tabular-nums; font-family: var(--mono); }
+.time-quick { display: flex; gap: 4px; margin-top: 2px; }
+.time-qbtn {
+  padding: 3px 7px;
+  border-radius: 7px;
+  background: var(--line-soft);
+  color: var(--ink-2);
+  font-size: 12px; font-weight: 700;
+}
+.time-qbtn:hover { background: var(--green-soft); color: var(--green-deep); }
 
 /* ---------- 起訖站自刻 combobox ---------- */
 .combo { position: relative; }

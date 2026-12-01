@@ -63,12 +63,17 @@
             </div>
           </div>
           <label class="field field-time" data-mode="section">
-            <span class="field-label">時段起</span>
-            <input type="time" id="timeFrom" value="14:00">
+            <span class="field-label">時段起（24H）</span>
+            <input type="text" id="timeFrom" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="HH:MM（例 14:00）">
           </label>
           <label class="field field-time" data-mode="section">
-            <span class="field-label">時段迄</span>
-            <input type="time" id="timeTo" value="16:00">
+            <span class="field-label">時段迄（24H）</span>
+            <input type="text" id="timeTo" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="請輸入 HH:MM">
+            <span class="time-quick">
+              <button type="button" class="time-qbtn" data-dur-add="60">+1時</button>
+              <button type="button" class="time-qbtn" data-dur-add="120">+2時</button>
+              <button type="button" class="time-qbtn" data-dur-add="180">+3時</button>
+            </span>
           </label>
           <label class="field" data-mode="section">
             <span class="field-label">方向</span>

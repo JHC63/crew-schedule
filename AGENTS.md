@@ -74,10 +74,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\test\build-api-test.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\test\build-preview.ps1
 & 'C:\Program Files\Google\Chrome\Application\chrome.exe' --headless=new --disable-gpu --allow-file-access-from-files --window-size=500,900 --virtual-time-budget=45000 --dump-dom "file:///C:/Users/User/Documents/預設專案/test/_preview.html#test"
 
-# 5. 受影響列車：純邏輯測試（170 項）；全過輸出 AFF CORE ALL PASSED
+# 5. 受影響列車：純邏輯測試（182 項）；全過輸出 AFF CORE ALL PASSED
 node test\run-affected.js
 
-# 6. 受影響列車：頁面測試（89 項；組頁＋headless Chrome）；檢查 <title>AFF PAGE ALL PASSED</title>
+# 6. 受影響列車：頁面測試（94 項；組頁＋headless Chrome）；檢查 <title>AFF PAGE ALL PASSED</title>
 node test\run-affected-page.js
 
 # 7. 受影響列車：重產時刻表（改了 CSV／補了 overrides 之後）

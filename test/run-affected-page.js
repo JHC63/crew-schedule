@@ -254,11 +254,7 @@ window.__TT__ENVELOPE__ = {
 const selftestScript = `<script>
 (function () {
   'use strict';
-  // 自動按「查詢」（等 prefetch 完成後）
-  setTimeout(function () {
-    var btn = document.querySelector('#btnQuery');
-    if (btn && !btn.disabled) btn.click();
-  }, 1200);
+  // 自動按「查詢」（不自動填時段迄——先測預設空值與防呆，再由測試步驟填入 14:00–16:00 查詢）
   var R = [];
   function q(s) { return document.querySelector(s); }
   function T(name, cond, detail) { R.push({ name: name, ok: !!cond, detail: detail || '' }); }
@@ -334,6 +330,40 @@ const selftestScript = `<script>
       T('S05 預設 彰化→嘉義（combobox＋hidden 站碼）',
         q('#fromStation').value === '彰化' && q('#toStation').value === '嘉義' &&
         q('#fromStationId').value === '3360' && q('#toStationId').value === '4080');
+      T('S05b 時段採 24H 文字欄：時段起預設現在時間 HH:MM、時段迄預設空白',
+        q('#timeFrom').type === 'text' && q('#timeTo').type === 'text' &&
+        /^([01]\\d|2[0-3]):[0-5]\\d$/.test(q('#timeFrom').value) &&
+        q('#timeTo').value === '',
+        'from=' + q('#timeFrom').value + ' to=' + JSON.stringify(q('#timeTo').value));
+      // 防呆 1：時段迄空白按查詢 → 阻擋＋提示＋紅框
+      q('#btnQuery').click();
+      T('S05c 時段迄空白按查詢觸發防呆提示與紅框',
+        (q('#warnBox').textContent || '').indexOf('請輸入時段迄') >= 0 &&
+        q('#timeTo').classList.contains('input-invalid'),
+        q('#warnBox').textContent);
+      // 防呆 2：輸入錯誤格式 25:99 → 阻擋提示
+      setVal('#timeTo', '25:99');
+      q('#btnQuery').click();
+      T('S05d 非法 24H 格式（25:99）觸發防呆提示',
+        (q('#warnBox').textContent || '').indexOf('時段迄格式錯誤') >= 0 &&
+        q('#timeTo').classList.contains('input-invalid'),
+        q('#warnBox').textContent);
+      // 快捷與自動格式化：1400 → 14:00，點 +2時 → 16:00
+      setVal('#timeFrom', '1400');
+      q('.time-qbtn[data-dur-add="120"]').click();
+      T('S05e 輸入 1400 自動補成 14:00，點 +2時 填入 16:00',
+        q('#timeFrom').value === '14:00' && q('#timeTo').value === '16:00',
+        q('#timeFrom').value + '-' + q('#timeTo').value);
+      // 防呆 3：時段起晚於時段迄（17:00 → 16:00）
+      setVal('#timeFrom', '17:00');
+      q('#btnQuery').click();
+      T('S05f 時段起晚於時段迄觸發防呆提示',
+        (q('#warnBox').textContent || '').indexOf('時段起必須早於時段迄') >= 0,
+        q('#warnBox').textContent);
+      // 設回 14:00–16:00 進行後續正式查詢測試
+      setVal('#timeFrom', '14:00');
+      setVal('#timeTo', '16:00');
+      q('#btnQuery').click();
     });
     step('自動查詢結果', function () {
       var s = stats();

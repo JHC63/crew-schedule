@@ -19,7 +19,32 @@
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
   function parseHM(s) {
     var m = /^(\d{1,2}):(\d{2})$/.exec(String(s || '').trim());
-    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+    if (!m) return null;
+    var h = Number(m[1]), min = Number(m[2]);
+    if (min < 0 || min > 59) return null;
+    if (h === 24 && min === 0) return 1440;
+    if (h < 0 || h > 23) return null;
+    return h * 60 + min;
+  }
+  // 24 小時制時間輸入正規化與驗證（支援 HH:MM、H:MM、HHMM、HMM 與全形數字）
+  // 空字串回 ''；格式或範圍不合法回 null；allow2400=true 時接受 24:00（供時段迄用）
+  function normalizeTime24(input, allow2400) {
+    var raw = toHalfWidth(String(input == null ? '' : input)).trim().replace(/\s+/g, '');
+    if (!raw) return '';
+    var h, min, m;
+    if ((m = /^(\d{1,2}):(\d{2})$/.exec(raw))) {
+      h = Number(m[1]); min = Number(m[2]);
+    } else if ((m = /^(\d{2})(\d{2})$/.exec(raw))) {
+      h = Number(m[1]); min = Number(m[2]);
+    } else if ((m = /^(\d)(\d{2})$/.exec(raw))) {
+      h = Number(m[1]); min = Number(m[2]);
+    } else {
+      return null;
+    }
+    if (min < 0 || min > 59) return null;
+    if (h === 24 && min === 0 && allow2400) return '24:00';
+    if (h < 0 || h > 23) return null;
+    return pad2(h) + ':' + pad2(min);
   }
   // 分鐘數 → 'HH:MM'；>1440 為隔日，顯示 '+1 HH:MM'
   function fmtMin(min) {
@@ -578,6 +603,7 @@
   return {
     pad2: pad2,
     parseHM: parseHM,
+    normalizeTime24: normalizeTime24,
     fmtMin: fmtMin,
     normalizeTrainNo: normalizeTrainNo,
     isDeadheadTrain: isDeadheadTrain,

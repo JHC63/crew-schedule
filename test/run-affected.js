@@ -657,6 +657,22 @@ const tvMtnFY = CORE.traverseSection(T_MTN, '3160', '3230', IDX_MC.posById, name
 eq('26g 山線車 114 苗栗→豐原內插正確＝630', tvMtnFY && tvMtnFY.exit, 630);
 
 // ============================================================
+// 27. 2026/12/01：24 小時制時間輸入正規化與防呆驗證
+// ============================================================
+eq('27a normalizeTime24 14:00 → 14:00', CORE.normalizeTime24('14:00', false), '14:00');
+eq('27b normalizeTime24 9:05 → 09:05', CORE.normalizeTime24('9:05', false), '09:05');
+eq('27c normalizeTime24 1430 → 14:30', CORE.normalizeTime24('1430', false), '14:30');
+eq('27d normalizeTime24 930 → 09:30', CORE.normalizeTime24('930', false), '09:30');
+eq('27e 全形 １６：０５ → 16:05', CORE.normalizeTime24('１６：０５', false), '16:05');
+eq('27f 空字串 → 空字串', CORE.normalizeTime24('  ', true), '');
+eq('27g 24:00 時段起不允許 → null', CORE.normalizeTime24('24:00', false), null);
+eq('27h 24:00 時段迄允許 → 24:00', CORE.normalizeTime24('24:00', true), '24:00');
+eq('27i 25:00 → null', CORE.normalizeTime24('25:00', true), null);
+eq('27j 14:60 → null', CORE.normalizeTime24('14:60', true), null);
+eq('27k abc → null', CORE.normalizeTime24('abc', true), null);
+eq('27l parseHM 拒絕 25:00 與 14:60', CORE.parseHM('25:00') === null && CORE.parseHM('14:60') === null, true);
+
+// ============================================================
 // 結果
 // ============================================================
 console.log('PASS ' + pass + ' / FAIL ' + fail);
