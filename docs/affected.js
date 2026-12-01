@@ -754,6 +754,7 @@
     trainsOut.sort(function (a, b) { return a.tv.enter - b.tv.enter || a.train.no.localeCompare(b.train.no); });
 
     // L3：影響鏈（§5 Step 4）＋掛回各 rider 供車次表即時顯示連動警訊
+    // 2026/12/01：車長為當日最後一班（無下一班）時，左側車次表仍保留並標註「無下一班」，影響鏈不列出
     var chains = [];
     var crewAffected = {};
     var missedCount = 0;
@@ -766,9 +767,10 @@
         crewAffected[rider.seg.group + '\u0000' + rider.seg.name] = true;
         var ch = buildChain(item, rider);
         rider.chain = ch;
+        if (!ch.next || ch.next.kind === 'lasttrain') return;
         chains.push(ch);
-        if (ch.next && ch.next.status === 'missed') worst = 'missed';
-        else if (ch.next && ch.next.status === 'short' && worst !== 'missed') worst = 'short';
+        if (ch.next.status === 'missed') worst = 'missed';
+        else if (ch.next.status === 'short' && worst !== 'missed') worst = 'short';
       });
       item.worstStatus = worst;
     });
@@ -844,7 +846,9 @@
         arrNew: core.arrNew, nextSeg: core.nextSeg || null, next: core.next,
         enter: core.dep, legIndex: i, handoverBefore: handoverBefore
       };
-      chains.push(chain);
+      if (chain.next && chain.next.kind !== 'lasttrain') {
+        chains.push(chain);
+      }
       legs.push({
         seg: seg, train: ttTrain, south: legSouth(seg), delay: delay, label: label,
         isDeadhead: !!item.isDeadhead, dutyIndex: item.dutyIndex, dutyCount: dutyCount,
@@ -1075,6 +1079,9 @@
   function inlineImpactHtml(chain) {
     if (!chain || !chain.next) return '';
     var n = chain.next;
+    if (n.kind === 'lasttrain') {
+      return '<span class="badge muted" title="該車長當日最後一班，無後續班次">無下一班</span>';
+    }
     var nextNo = chain.nextSeg ? CORE.normalizeTrainNo(chain.nextSeg.title) : '';
     if (n.status === 'missed') {
       return '<span class="crew-impact miss" title="延誤後趕不上下一班 ' + esc(nextNo) + '">⚠ 接不上 ' + esc(nextNo) + ' (' + n.buffer + '分)</span>';
@@ -1269,15 +1276,19 @@
       var delayHtml = i === 0
         ? delayCell(res.trainNo, leg.delay)
         : (leg.delay > 0 ? '+' + leg.delay : '<span class="muted">＋0</span>');
+      var hasNext = !!(leg.chain && leg.chain.next && leg.chain.next.kind !== 'lasttrain');
+      var crewNameHtml = hasNext
+        ? '<button type="button" class="crew-link" data-train="' + esc(res.trainNo) +
+            '" data-name="' + esc(seg.name) + '" data-group="' + esc(seg.group) +
+            '" data-leg="' + i + '">' + esc(seg.name) + '（' + esc(seg.group) + '）</button>'
+        : esc(seg.name) + '（' + esc(seg.group) + '）';
       rows.push('<tr class="leg-row' + (leg.isDeadhead ? ' deadhead-row' : '') + sevRowCls + '" data-leg="' + i + '">' +
         '<td class="c-no"><div class="no-top"><b>' + esc(res.trainNo) + '</b>' + trainBadge + '</div>' +
           '<div class="no-sub">' + esc(type + '・' + dirLabel(leg.south)) + '</div></td>' +
         '<td class="c-run">' + esc(seg.station + '→' + seg.toStation) + '</td>' +
         '<td class="c-time">' + esc(fmtMin(leg.chain.dep)) + '<span class="t-arrow">→</span>' + esc(fmtMin(leg.chain.arr)) + '</td>' +
         '<td class="c-delay">' + delayHtml + '</td>' +
-        '<td class="c-crew"><div class="crew-row"><button type="button" class="crew-link" data-train="' + esc(res.trainNo) +
-          '" data-name="' + esc(seg.name) + '" data-group="' + esc(seg.group) +
-          '" data-leg="' + i + '">' + esc(seg.name) + '（' + esc(seg.group) + '）</button>' +
+        '<td class="c-crew"><div class="crew-row">' + crewNameHtml +
           (leg.label ? '<span class="badge muted">班別 ' + esc(leg.label) + '</span>' : '') + '</div></td>' +
         '<td class="c-status"><div class="status-row">' + status + inlineImpactHtml(leg.chain) + '</div></td>' +
         '</tr>');
@@ -1337,8 +1348,10 @@
       var roleTag = r.isDeadhead
         ? '<span class="badge deadhead" title="便乘：搭車前往他站，非本列車值乘車長">便乘</span>'
         : '';
+      var hasChain = r.affected && !r.unknownStation &&
+        r.chain && r.chain.next && r.chain.next.kind !== 'lasttrain';
       var namePart;
-      if (r.affected && !r.unknownStation) {
+      if (hasChain) {
         namePart = '<button type="button" class="crew-link" data-train="' + esc(trainNo) +
           '" data-name="' + esc(r.seg.name) + '" data-group="' + esc(r.seg.group) +
           '" title="跳到影響鏈的此車長區塊">' + esc(r.seg.name) + '（' + esc(r.seg.group) + '）</button>';
@@ -1497,7 +1510,7 @@
     if (!res || !res.chains.length) {
       var hasRows = res && ((res.trains && res.trains.length) || (res.legs && res.legs.length));
       box.innerHTML = '<p class="placeholder">' +
-        (hasRows ? '篩出的列車沒有受影響的車長。' : '請設定條件後按「查詢」。') + '</p>';
+        (hasRows ? '受影響車長皆為當日最後一班，無後續影響班次。' : '請設定條件後按「查詢」。') + '</p>';
       return;
     }
     var chains = res.chains;

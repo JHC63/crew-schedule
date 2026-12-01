@@ -142,7 +142,8 @@ const CREW = [
     { title: '7801', station: '彰化', toStation: '嘉義', dep: 303, arr: 464 }
   ] },
   { name: '阿傑', group: 'A', label: '007-2', segs: [
-    { title: '191便', station: '彰化', toStation: '嘉義', dep: 475, arr: 523 }
+    { title: '191便', station: '彰化', toStation: '嘉義', dep: 475, arr: 523 },
+    { title: '125', station: '嘉義', toStation: '彰化', dep: 560, arr: 620 }
   ] }
 ];
 const STAFF = CREW.map(function (c) { return { name: c.name, group: c.group }; });
@@ -357,10 +358,14 @@ const selftestScript = `<script>
       })());
       T('S12 無時刻表警告含 115A', (q('#warnBox').textContent || '').indexOf('115A') >= 0);
       T('S13 無時刻表警告不含 501（有時刻表）', (q('#warnBox').textContent || '').indexOf('501') < 0);
-      T('S14 影響鏈有 6 個區塊（小林在 301/303 各一條）', document.querySelectorAll('.chain-block').length === 6,
+      T('S14 影響鏈僅列有下一班者＝2 塊（小林 301→303、陳強 303→跨日；末班大華／阿美／阿忠不列）',
+        document.querySelectorAll('.chain-block').length === 2,
         '實際 ' + document.querySelectorAll('.chain-block').length);
       T('S15 小林鏈顯示班別 067-1', chainText().indexOf('067-1') >= 0);
-      T('S16 大華鏈＝當日最後一班', chainText().indexOf('當日最後一班') >= 0);
+      T('S16 末班車長大華保留於左側車次表並標「無下一班」，且不出現於影響鏈',
+        findRow('102').textContent.indexOf('大華') >= 0 &&
+        findRow('102').textContent.indexOf('無下一班') >= 0 &&
+        chainText().indexOf('大華') < 0);
       T('S17 陳強鏈＝跨日需人工確認', chainText().indexOf('跨日，需人工確認') >= 0);
       T('S18 CSV／列印按鈕解鎖', q('#btnCsv').disabled === false && q('#btnPrint').disabled === false);
     });
@@ -537,7 +542,10 @@ const selftestScript = `<script>
       T('S54 提示自動對到 115A', w.indexOf('已自動對到車次 115A') >= 0, w);
       T('S55 無時刻表改用班表時間', w.indexOf('已改用班表時間計算') >= 0, w);
       T('S56 乘務區段＝1／車長＝1', stats().t === '1' && stats().c === '1', '實際 ' + stats().t + '/' + stats().c);
-      T('S57 單段車長＝當日最後一班', chainText().indexOf('當日最後一班') >= 0);
+      T('S57 單段末班車長左側標「無下一班」、影響鏈不列出並提示無後續影響班次',
+        findRow('115A').textContent.indexOf('無下一班') >= 0 &&
+        document.querySelectorAll('.chain-block').length === 0 &&
+        chainText().indexOf('無後續影響班次') >= 0);
     });
     step('指定車次：查無車次', function () {
       setVal('#trainNo', '999');
@@ -591,7 +599,7 @@ const selftestScript = `<script>
       q('#kpiMissed').click();
       T('S66 點趕不上 KPI 卡後只剩 1 張影響鏈', document.querySelectorAll('.chain-block').length === 1);
       q('#kpiMissed').click();   // 再點一次還原全部
-      T('S67 再點一次恢復全部影響鏈（6 張）', document.querySelectorAll('.chain-block').length === 6);
+      T('S67 再點一次恢復全部影響鏈（2 張）', document.querySelectorAll('.chain-block').length === 2);
       // 3. 複製通報文字（此時 301 延誤 +15、小林趕不上 303）
       q('#btnCopyReport').click();
       T('S68 複製通報產出 LINE 摘要含標題與趕不上',

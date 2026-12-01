@@ -514,7 +514,9 @@
       '｜緩衝不足 ' + (st.shortOnly || 0) +
       ((st.manual || 0) > 0 ? '｜需確認 ' + st.manual : ''));
 
-    var chains = (opt.chains || []).slice();
+    var chains = (opt.chains || []).filter(function (c) {
+      return c && c.next && c.next.kind !== 'lasttrain';
+    });
     var missed = chains.filter(function (c) { return c.next && c.next.status === 'missed'; });
     var shortOnly = chains.filter(function (c) { return c.next && c.next.status === 'short'; });
     var manual = chains.filter(function (c) { return c.next && c.next.status === 'manual'; });
@@ -567,7 +569,7 @@
         chains.slice(0, 12).forEach(function (c) { lines.push(fmtLine(c)); });
         if (chains.length > 12) lines.push('…其餘 ' + (chains.length - 12) + ' 筆詳見系統畫面');
       } else {
-        lines.push('🟢 此條件下無受影響車長。');
+        lines.push('🟢 受影響車長皆為當日最後一班，無後續影響班次。');
       }
     }
     return lines.join('\n');

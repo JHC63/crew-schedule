@@ -610,7 +610,10 @@ const repOk = CORE.formatDispatchReport({
   chains: [{ name: '小葉', group: 'A', label: '114-1', trainNo: '114', isDeadhead: false, section: '高雄→嘉義',
     dep: 450, arr: 564, delay: 0, arrNew: 564, next: { kind: 'lasttrain', status: 'ok' } }]
 });
-ok('25k 指定車次無危機時顯示綠燈摘要', repOk.indexOf('【指定車次影響通報】') >= 0 && repOk.indexOf('🟢 目前無緩衝不足或趕不上情形') >= 0);
+ok('25k 指定車次皆為當日最後一班時顯示無後續影響班次且不列末班人員明細',
+  repOk.indexOf('【指定車次影響通報】') >= 0 &&
+  repOk.indexOf('無後續影響班次') >= 0 &&
+  repOk.indexOf('小葉') < 0);
 
 // ============================================================
 // 26. 2026/12/01：山線／海線分離與支線內插修正
