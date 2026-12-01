@@ -330,36 +330,43 @@ const selftestScript = `<script>
       T('S05 預設 彰化→嘉義（combobox＋hidden 站碼）',
         q('#fromStation').value === '彰化' && q('#toStation').value === '嘉義' &&
         q('#fromStationId').value === '3360' && q('#toStationId').value === '4080');
-      T('S05b 時段採 24H 文字欄：時段起預設現在時間 HH:MM、時段迄預設空白',
-        q('#timeFrom').type === 'text' && q('#timeTo').type === 'text' &&
-        /^([01]\\d|2[0-3]):[0-5]\\d$/.test(q('#timeFrom').value) &&
-        q('#timeTo').value === '',
-        'from=' + q('#timeFrom').value + ' to=' + JSON.stringify(q('#timeTo').value));
-      // 防呆 1：時段迄空白按查詢 → 阻擋＋提示＋紅框
+      T('S05b 時段採 24H 文字欄：時段起預設現在時間、時段迄自動＋1 小時', (function () {
+        var f = q('#timeFrom').value, t = q('#timeTo').value;
+        var mF = /^([01]\\d|2[0-3]):([0-5]\\d)$/.exec(f);
+        var mT = /^(?:([01]\\d|2[0-3]):([0-5]\\d)|(24):(00))$/.exec(t);
+        if (!mF || !mT) return false;
+        var minF = Number(mF[1]) * 60 + Number(mF[2]);
+        var minT = mT[3] ? 1440 : (Number(mT[1]) * 60 + Number(mT[2]));
+        return q('#timeFrom').type === 'text' && q('#timeTo').type === 'text' &&
+          minT === Math.min(1440, minF + 60);
+      })(), 'from=' + q('#timeFrom').value + ' to=' + q('#timeTo').value);
+      // 尚未手動改時段迄前，改時段起（1400）→ 自動補 14:00 且時段迄自動跟進＋1 小時＝15:00
+      setVal('#timeFrom', '1400');
+      T('S05c 改時段起 1400 自動補成 14:00 並聯動時段迄為 15:00',
+        q('#timeFrom').value === '14:00' && q('#timeTo').value === '15:00',
+        q('#timeFrom').value + '-' + q('#timeTo').value);
+      // 防呆 1：手動清空時段迄按查詢 → 阻擋＋提示＋紅框
+      setVal('#timeTo', '');
       q('#btnQuery').click();
-      T('S05c 時段迄空白按查詢觸發防呆提示與紅框',
+      T('S05d 清空時段迄按查詢觸發防呆提示與紅框',
         (q('#warnBox').textContent || '').indexOf('請輸入時段迄') >= 0 &&
         q('#timeTo').classList.contains('input-invalid'),
         q('#warnBox').textContent);
       // 防呆 2：輸入錯誤格式 25:99 → 阻擋提示
       setVal('#timeTo', '25:99');
       q('#btnQuery').click();
-      T('S05d 非法 24H 格式（25:99）觸發防呆提示',
+      T('S05e 非法 24H 格式（25:99）觸發防呆提示',
         (q('#warnBox').textContent || '').indexOf('時段迄格式錯誤') >= 0 &&
         q('#timeTo').classList.contains('input-invalid'),
         q('#warnBox').textContent);
-      // 快捷與自動格式化：1400 → 14:00，點 +2時 → 16:00
-      setVal('#timeFrom', '1400');
+      // 快捷鈕：點 +2時 → 16:00，之後改時段起 17:00 不蓋掉手動時段迄並觸發起>=迄防呆
       q('.time-qbtn[data-dur-add="120"]').click();
-      T('S05e 輸入 1400 自動補成 14:00，點 +2時 填入 16:00',
-        q('#timeFrom').value === '14:00' && q('#timeTo').value === '16:00',
-        q('#timeFrom').value + '-' + q('#timeTo').value);
-      // 防呆 3：時段起晚於時段迄（17:00 → 16:00）
       setVal('#timeFrom', '17:00');
       q('#btnQuery').click();
-      T('S05f 時段起晚於時段迄觸發防呆提示',
+      T('S05f 點 +2時 填 16:00，手動改時段起 17:00 不覆蓋時段迄且觸發起>=迄防呆',
+        q('#timeTo').value === '16:00' &&
         (q('#warnBox').textContent || '').indexOf('時段起必須早於時段迄') >= 0,
-        q('#warnBox').textContent);
+        q('#timeFrom').value + '-' + q('#timeTo').value + ' ' + q('#warnBox').textContent);
       // 設回 14:00–16:00 進行後續正式查詢測試
       setVal('#timeFrom', '14:00');
       setVal('#timeTo', '16:00');

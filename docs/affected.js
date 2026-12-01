@@ -41,6 +41,7 @@
   // ============================================================
   // 狀態
   // ============================================================
+  var INIT_TIME_FROM = nowTaipeiHM();
   var state = {
     today: todayIso(),        // 台北時區當日（bootstrap 回來後改以伺服器為準）
     tt: null,                 // timetable.json：{ meta, stations, trains }
@@ -52,7 +53,8 @@
     trainDelayInput: 0,       // 指定車次：本車延誤輸入
     trainMatchNote: '',       // 指定車次：自動對到 A/B 迴送的提示
     from: '', to: '',
-    timeFrom: nowTaipeiHM(), timeTo: '',
+    timeFrom: INIT_TIME_FROM, timeTo: addMinutes24(INIT_TIME_FROM, 60),
+    timeToTouched: false,
     direction: 'both',
     buffer: DEFAULTS.buffer,
     includePass: true,
@@ -97,6 +99,13 @@
     } catch (e) { /* fallback */ }
     var d = new Date();
     return CORE.pad2(d.getHours()) + ':' + CORE.pad2(d.getMinutes());
+  }
+  // 24 小時制時間加分鐘（上限 24:00，供時段迄預設＋1 小時與快捷鈕共用）
+  function addMinutes24(hm, addMin) {
+    var norm = CORE.normalizeTime24(hm, false);
+    var baseMin = norm ? parseHM(norm) : parseHM(nowTaipeiHM());
+    var endMin = Math.min(1440, (baseMin != null ? baseMin : 0) + (Number(addMin) || 0));
+    return endMin === 1440 ? '24:00' : fmtMin(endMin);
   }
   function parseHM(s) { return CORE.parseHM(s); }
   function fmtMin(min) { return CORE.fmtMin(min); }
@@ -435,7 +444,12 @@
       }
       if (typeof sc.timeTo === 'string') {
         var nt = CORE.normalizeTime24(sc.timeTo, true);
-        state.timeTo = nt != null ? nt : '';
+        if (nt) {
+          state.timeTo = nt;
+          state.timeToTouched = true;
+        } else {
+          state.timeTo = addMinutes24(state.timeFrom, 60);
+        }
       }
       if (sc.direction === 'south') state.direction = 'reverse';
       else if (sc.direction === 'north') state.direction = 'forward';
@@ -2000,14 +2014,16 @@
       state.to = d.to;
     }
     var nowHM = nowTaipeiHM();
+    var endHM = addMinutes24(nowHM, 60);
     q('#timeFrom').value = nowHM;
-    q('#timeTo').value = '';
+    q('#timeTo').value = endHM;
     q('#timeFrom').classList.remove('input-invalid');
     q('#timeTo').classList.remove('input-invalid');
     q('#direction').value = 'both';
     q('#bufferMin').value = String(DEFAULTS.buffer);
     state.timeFrom = nowHM;
-    state.timeTo = '';
+    state.timeTo = endHM;
+    state.timeToTouched = false;
     state.direction = 'both';
     state.buffer = DEFAULTS.buffer;
     state.includePass = true;
@@ -2161,6 +2177,14 @@
       function commit() {
         var val = syncTimeField(sel, allow2400);
         state[key] = val;
+        if (key === 'timeTo') {
+          state.timeToTouched = true;
+        } else if (key === 'timeFrom' && !state.timeToTouched && CORE.normalizeTime24(val, false)) {
+          var nextEnd = addMinutes24(val, 60);
+          state.timeTo = nextEnd;
+          q('#timeTo').value = nextEnd;
+          q('#timeTo').classList.remove('input-invalid');
+        }
         saveScenario();
         renderFormSummary();
       }
@@ -2179,12 +2203,11 @@
         q('#timeFrom').value = baseStr;
         q('#timeFrom').classList.remove('input-invalid');
         state.timeFrom = baseStr;
-        var baseMin = parseHM(baseStr);
-        var endMin = Math.min(1440, (baseMin != null ? baseMin : 0) + add);
-        var endStr = endMin === 1440 ? '24:00' : fmtMin(endMin);
+        var endStr = addMinutes24(baseStr, add);
         q('#timeTo').value = endStr;
         q('#timeTo').classList.remove('input-invalid');
         state.timeTo = endStr;
+        state.timeToTouched = true;
         saveScenario();
         renderFormSummary();
       });
