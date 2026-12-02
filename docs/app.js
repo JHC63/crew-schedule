@@ -23,6 +23,7 @@
     boot: (cachedBoot && cachedBoot.data) || null,
     bootError: '',
     today: initialToday,
+    selectedDate: initialToday,
     baseDate: (cachedBoot && cachedBoot.data.baseDate) || '',
     maxDays: (cachedBoot && cachedBoot.data.maxDays) || DEFAULT_MAX_DAYS,
     view: 'home',
@@ -32,6 +33,7 @@
     myError: '',
     expanded: {},
     sheet: false,
+    monthOpen: false,
     month: {
       month: initialToday.slice(0, 7),
       key: '',
@@ -44,6 +46,7 @@
       data: null,
       loading: false,
       error: '',
+      group: '',
       sort: 'number',
       dir: 1,
       cache: {}
@@ -82,6 +85,7 @@
       to: '',
       direction: '',
       upcoming: false,
+      filtersOpen: false,
       cache: {}
     }
   };
@@ -138,6 +142,17 @@
     return (d.getMonth() + 1) + '月' + d.getDate() + '日 週' + WEEKDAYS[d.getDay()];
   }
 
+  function fmtYearMonth(iso) {
+    var d = parseISO(iso);
+    if (!d) return '';
+    return d.getFullYear() + '年 ' + (d.getMonth() + 1) + '月';
+  }
+
+  function dayNumOf(iso) {
+    var d = parseISO(iso);
+    return d ? String(d.getDate()) : '';
+  }
+
   function weekdayOf(iso) {
     var d = parseISO(iso);
     return d ? WEEKDAYS[d.getDay()] : '';
@@ -154,6 +169,13 @@
   function hhmmOf(ms) {
     var d = new Date(ms);
     return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
+  function greetingOfNow() {
+    var h = new Date(nowMs()).getHours();
+    if (h >= 5 && h < 11) return '早安';
+    if (h >= 11 && h < 18) return '午安';
+    return '晚安';
   }
 
   function initialOf(name) {
@@ -251,13 +273,11 @@
     return bootstrapPromise;
   }
 
-  // bootstrap 成功後要接著載的首頁資料（我的班表／當月班表／所有班表）
   function loadHomeData() {
     if (state.name) {
       loadMySchedule();
-      loadMonthSchedule(false);
+      if (state.monthOpen) loadMonthSchedule(false);
     }
-    if (state.view === 'home') loadAllSchedules(false);
   }
 
   function init() {
@@ -281,6 +301,7 @@
         var prevToday = state.today;
         state.today = data.today;
         // 只修正「還停在下載前日期」的欄位；使用者已手動切換的不動
+        if (state.selectedDate === prevToday) state.selectedDate = state.today;
         if (state.month.month === monthKeyOf(prevToday)) {
           state.month.month = monthKeyOf(state.today);
         }
@@ -356,7 +377,7 @@
     state.myLoading = true;
     state.myError = '';
     if (state.view === 'home') renderHome();
-    // 多撈一天（今天＋未來 7 天）；「接下來 7 天」列表會排除今天，從明天開始
+    // 撈今天＋未來 7 天（8 天）：週日期條顯示 7 天，第 8 天可供休假日預告下一班
     api('mySchedule', { name: name, start: state.today, days: 8 })
       .then(function (data) {
         if (seq !== mySeq) return;
@@ -375,34 +396,45 @@
   }
 
   // ============================================================
-  // 首頁
+  // 個人頁（Zen Boarding Pass：橫向 7 天日期條 ＋ 乘務票卡 ＋ 就地展開月曆）
   // ============================================================
   function renderHome() {
     var html = '';
 
     if (!state.name) {
       html += onboardingHTML();
-    } else if (state.myLoading) {
-      html += homeLoadingHTML();
-    } else if (state.myError) {
-      html += sectionHeadHTML('我的班表', '', true);
-      html += '<div class="error-card"><strong>班表載入失敗</strong>' + esc(state.myError) +
-        '<button type="button" data-action="retry-my">重新載入</button></div>';
-    } else if (state.my && state.my.missing) {
-      html += sectionHeadHTML('我的班表', '', true);
-      html += '<div class="card empty-state">' +
-        '<div class="empty-ico">' + icon('alert') + '</div>' +
-        '<div class="empty-title">查無「' + esc(state.name) + '」的班表</div>' +
-        '請確認姓名是否正確，或洽管理員確認 Staff 與 Schedule_S 資料。' +
-        '<div style="margin-top:12px"><button class="chip" type="button" data-action="open-name">重新設定姓名</button></div>' +
-        '</div>';
-    } else if (state.my && state.my.staffs && state.my.staffs.length) {
-      html += sectionHeadHTML('我的班表', fmtFull(state.today), true);
-      state.my.staffs.forEach(function (staffObj, index) {
-        html += staffBlockHTML(staffObj, index);
-      });
     } else {
-      html += state.name ? homeLoadingHTML() : onboardingHTML();
+      html += homeBarHTML();
+      if (state.monthOpen) {
+        html += '<div id="monthSection" class="month-wrap">' + monthSectionHTML() + '</div>';
+      }
+
+      if (state.myLoading) {
+        html += homeLoadingHTML();
+      } else if (state.myError) {
+        html += '<div class="error-card"><strong>班表載入失敗</strong>' + esc(state.myError) +
+          '<button type="button" data-action="retry-my">重新載入</button></div>';
+      } else if (state.my && state.my.missing) {
+        html += '<div class="card empty-state">' +
+          '<div class="empty-ico">' + icon('alert') + '</div>' +
+          '<div class="empty-title">查無「' + esc(state.name) + '」的班表</div>' +
+          '請確認姓名是否正確，或洽管理員確認 Staff 與 Schedule_S 資料。' +
+          '<div style="margin-top:12px"><button class="chip" type="button" data-action="open-name">重新設定姓名</button></div>' +
+          '</div>';
+      } else if (state.my && state.my.staffs && state.my.staffs.length) {
+        var primaryDays = (state.my.staffs[0].days || []).slice(0, 7);
+        var validDate = primaryDays.some(function (d) { return d.date === state.selectedDate; });
+        var activeDate = validDate ? state.selectedDate : (primaryDays[0] ? primaryDays[0].date : state.today);
+        if (activeDate !== state.selectedDate) state.selectedDate = activeDate;
+
+        html += weekStripHTML(primaryDays, activeDate);
+
+        state.my.staffs.forEach(function (staffObj, index) {
+          html += homeStaffTicketHTML(staffObj, activeDate, index, state.my.staffs.length);
+        });
+      } else {
+        html += homeLoadingHTML();
+      }
     }
 
     if (state.bootError) {
@@ -411,89 +443,114 @@
         '<button type="button" data-action="retry-boot">重新載入</button></div>';
     }
 
-    if (state.name) {
-      html += '<div id="monthSection">' + monthSectionHTML() + '</div>';
-    }
-    html += '<div id="allSchedSection">' + allSchedulesSectionHTML() + '</div>';
-
-    html += sectionHeadHTML('快速查詢', '不用打字，直接看目前狀態');
-    html += quickGridHTML();
-    html += queryCTAHTML();
-
     $('#main').innerHTML = '<div class="view">' + html + '</div>';
     updateNameChip();
   }
 
-  function sectionHeadHTML(title, note, withRefresh) {
-    return '<div class="section-head">' +
-      '<h2 class="section-title">' + esc(title) + '</h2>' +
-      '<div style="display:flex;align-items:center;gap:8px;min-width:0">' +
-      (note ? '<span class="section-note">' + esc(note) + '</span>' : '') +
-      (withRefresh ? '<button class="icon-btn" type="button" data-action="refresh-my" aria-label="重新整理班表">' + icon('refresh', 'icon-sm') + '</button>' : '') +
+  function homeBarHTML() {
+    var activeIso = state.selectedDate || state.today;
+    var monthLabel = fmtYearMonth(activeIso);
+    var heading = greetingOfNow() + '，' + state.name;
+    return '<div class="home-bar">' +
+      '<div>' +
+      '<div class="home-kicker">' + esc(monthLabel) + '</div>' +
+      '<h2 class="home-heading">' + esc(heading) + '</h2>' +
+      '</div>' +
+      '<div class="home-actions">' +
+      '<button class="pill-btn' + (state.monthOpen ? ' active' : '') + '" type="button" ' +
+      'data-action="toggle-month" aria-expanded="' + state.monthOpen + '">' +
+      icon('calendar', 'icon-sm') + (state.monthOpen ? '收合月曆' : '月曆') + '</button>' +
+      '<button class="icon-btn" type="button" data-action="refresh-my" aria-label="重新整理班表">' +
+      icon('refresh', 'icon-sm') + '</button>' +
       '</div></div>';
   }
 
-  function onboardingHTML() {
-    return '<section class="hero is-empty">' +
-      '<div class="hero-top"><span class="hero-kicker">WELCOME</span><span class="pill green">首次設定</span></div>' +
-      '<div class="hero-shift">先設定你的姓名</div>' +
-      '<p class="hero-hint">設定一次，之後打開就能直接看到今日班表與未來 7 天。姓名只會儲存在這支手機。</p>' +
-      '<button class="hero-cta" type="button" data-action="open-name">' + icon('user') + '設定姓名</button>' +
-      '</section>';
-  }
-
-  function homeLoadingHTML() {
-    return '<div class="section-head"><h2 class="section-title">我的班表</h2></div>' +
-      '<div class="hero is-empty" style="padding:20px">' +
-      '<div class="sk sk-line w40"></div>' +
-      '<div class="sk" style="height:34px;width:55%;margin-top:12px"></div>' +
-      '<div class="sk sk-line w60" style="margin-top:12px"></div>' +
-      '<div class="sk sk-block" style="margin-top:18px;height:52px"></div>' +
-      '</div>' +
-      '<div class="card skeleton-card" style="margin-top:12px">' +
-      '<div class="sk sk-line w40"></div>' +
-      '<div class="sk sk-block" style="margin-top:12px"></div>' +
-      '<div class="sk sk-line w80" style="margin-top:12px"></div>' +
+  function weekStripHTML(days, activeDate) {
+    if (!days || !days.length) return '';
+    return '<div class="week-strip" role="tablist" aria-label="未來一週日期">' +
+      days.map(function (day) {
+        var selected = day.date === activeDate;
+        var today = isToday(day.date);
+        var kindCls = day.kind === 'leave' ? ' is-leave' : day.kind === 'work' ? ' is-work' : ' is-empty';
+        var cls = 'strip-day' + kindCls + (today ? ' is-today' : '') + (selected ? ' is-selected' : '');
+        var ariaLabel = fmtFull(day.date) + (day.label ? ' ' + day.label : '');
+        return '<button class="' + cls + '" type="button" role="tab" ' +
+          'aria-selected="' + selected + '" aria-label="' + esc(ariaLabel) + '" ' +
+          'data-action="select-day" data-date="' + esc(day.date) + '">' +
+          '<span class="strip-wd">' + (today ? '今' : esc(day.weekday || weekdayOf(day.date))) + '</span>' +
+          '<span class="strip-num">' + esc(dayNumOf(day.date)) + '</span>' +
+          '<span class="strip-dot" aria-hidden="true"></span>' +
+          '</button>';
+      }).join('') +
       '</div>';
   }
 
-  function staffBlockHTML(staffObj, index) {
+  function findNextWorkDay(days, fromDate) {
+    var list = days || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].date > fromDate && list[i].kind === 'work') return list[i];
+    }
+    return null;
+  }
+
+  function homeStaffTicketHTML(staffObj, activeDate, index, total) {
     var days = staffObj.days || [];
     var staff = staffObj.staff || {};
-    var today = null;
+    var day = null;
     for (var i = 0; i < days.length; i++) {
-      if (days[i].date === state.today) { today = days[i]; break; }
+      if (days[i].date === activeDate) { day = days[i]; break; }
     }
-    if (!today && days.length) today = days[0];
+    if (!day && days.length) day = days[0];
 
     var html = '';
-    if (state.my.staffs.length > 1) {
-      html += '<div class="section-head" style="margin-top:' + (index === 0 ? '12px' : '22px') + '">' +
+    if (total > 1) {
+      html += '<div class="section-head" style="margin-top:' + (index === 0 ? '4px' : '18px') + '">' +
         '<h3 class="section-title"><span class="tag-group">' + esc(staff.group) + '</span>' + esc(staff.name) + '</h3>' +
         '<span class="section-note">' + esc(groupText(staff.group)) + '</span></div>';
     }
-
-    html += heroHTML(today, staff);
-    html += todayTimelineHTML(today);
-
-    html += '<div class="section-head"><h2 class="section-title">接下來 7 天</h2><span class="section-note">點日期看細節</span></div>';
-    // 從明天開始：排除英雄卡顯示的那一天（今天）
-    var heroDate = today ? today.date : (days.length ? days[0].date : '');
-    var weekDays = days.filter(function (d) { return d.date !== heroDate; });
-    html += weekHTML(weekDays, staff);
+    var live = !!(day && isToday(day.date));
+    var nextWork = day && day.kind === 'leave' ? findNextWorkDay(days, day.date) : null;
+    html += ticketCardHTML(day, staff, {
+      live: live,
+      nextWork: nextWork,
+      multiStaff: total > 1
+    });
     return html;
   }
 
-  function heroHTML(day, staff, options) {
+  function onboardingHTML() {
+    return '<div class="ticket" style="margin-top:8px">' +
+      '<section class="hero is-empty">' +
+      '<div class="hero-top"><span class="hero-kicker">WELCOME</span><span class="pill green">首次設定</span></div>' +
+      '<div class="hero-shift">先設定你的姓名</div>' +
+      '<p class="hero-hint">設定一次，之後打開就能直接看到專屬乘務票卡與未來一週班表。姓名只會儲存在這支手機。</p>' +
+      '<button class="hero-cta" type="button" data-action="open-name">' + icon('user') + '設定姓名</button>' +
+      '</section></div>';
+  }
+
+  function homeLoadingHTML() {
+    return '<div class="ticket" style="padding:20px">' +
+      '<div class="sk sk-line w40"></div>' +
+      '<div class="sk" style="height:32px;width:55%;margin-top:12px"></div>' +
+      '<div class="sk sk-line w60" style="margin-top:12px"></div>' +
+      '<div class="sk sk-block" style="margin-top:18px;height:56px"></div>' +
+      '<div class="sk sk-line w80" style="margin-top:14px"></div>' +
+      '<div class="sk sk-line w60" style="margin-top:10px"></div>' +
+      '</div>';
+  }
+
+  function ticketCardHTML(day, staff, options) {
     var opts = options || {};
     var live = opts.live === undefined ? true : !!opts.live;
+
     if (!day) {
-      return '<section class="hero is-empty"><div class="hero-top"><span class="hero-kicker">' +
-        (live ? 'TODAY' : 'DATE') + '</span></div>' +
-        '<div class="hero-shift">查無班表</div><p class="hero-hint">請確認姓名是否正確。</p></section>';
+      return '<div class="ticket"><section class="hero is-empty">' +
+        '<div class="hero-top"><span class="hero-kicker">' + (live ? 'TODAY' : 'DATE') + '</span></div>' +
+        '<div class="hero-shift">查無班表</div>' +
+        '<p class="hero-hint">請確認姓名是否正確。</p></section></div>';
     }
 
-    var kicker = opts.kicker || (live ? 'TODAY · ' : '') + fmtMD(day.date) + '（' + day.weekday + '）';
+    var kicker = opts.kicker || (live ? 'TODAY · ' : '') + fmtMD(day.date) + '（' + (day.weekday || weekdayOf(day.date)) + '）';
     var status = live ? dayStatus(day) : staticDayStatus(day);
 
     if (day.kind === 'work') {
@@ -528,43 +585,63 @@
           '</div>';
       }
 
-      return '<section class="hero">' +
-        '<div class="hero-top"><span class="hero-kicker">' + kicker + '</span>' +
+      return '<article class="ticket">' +
+        '<section class="hero">' +
+        '<div class="hero-top"><span class="hero-kicker">' + esc(kicker) + '</span>' +
         '<span class="hero-status ' + status.cls + '"><i></i>' + esc(status.label) + '</span></div>' +
         '<div class="hero-shift">' + esc(day.label || '班表') + '</div>' +
         (firstTrain && lastTrain
           ? '<div class="hero-route">' + esc(firstTrain.station) + icon('arrow') + esc(lastTrain.toStation || '') + '</div>'
           : '') +
-        '<div class="hero-stats">' +
-        '<div class="hero-stat"><span>報到</span><strong>' + esc(reportTime) + '</strong></div>' +
-        '<div class="hero-stat"><span>' + esc(offLabel) + '</span><strong>' + esc(offTime) + '</strong></div>' +
-        '<div class="hero-stat"><span>班次</span><strong>' + trains.length + '<small>班</small></strong></div>' +
-        '</div>' + progress +
-        '</section>';
+        progress +
+        '</section>' +
+        '<div class="ticket-perf" aria-hidden="true"><div class="ticket-perf-line"></div></div>' +
+        '<div class="ticket-stats">' +
+        '<div class="ticket-stat"><span>報到</span><strong>' + esc(reportTime) + '</strong></div>' +
+        '<div class="ticket-stat"><span>' + esc(offLabel) + '</span><strong>' + esc(offTime) + '</strong></div>' +
+        '<div class="ticket-stat"><span>班次</span><strong>' + trains.length + '<small>班</small></strong></div>' +
+        '</div>' +
+        '<div class="ticket-body">' +
+        '<div class="ticket-body-head"><span>' + esc(opts.timelineTitle || (live ? '今日行程' : '當日行程')) + '</span><span>共 ' + trains.length + ' 班</span></div>' +
+        timelineHTML(segments, false, live) +
+        '</div>' +
+        '</article>';
     }
 
     if (day.kind === 'leave') {
       var inLeave = live && day.firstStartMs !== null && day.lastEndMs !== null &&
         nowMs() >= day.firstStartMs && nowMs() < day.lastEndMs;
       var leaveStatus = inLeave ? '放假中' : '休假';
-      return '<section class="hero is-leave">' +
-        '<div class="hero-top"><span class="hero-kicker">' + kicker + '</span>' +
+      var nextHint = '';
+      if (opts.nextWork) {
+        var nw = opts.nextWork;
+        var nwFirst = (nw.segments || [])[0];
+        var nwTime = nwFirst && nwFirst.start ? ' · ' + nwFirst.start + ' 報到' : '';
+        nextHint = '下次出勤：' + fmtMD(nw.date) + '（' + (nw.weekday || weekdayOf(nw.date)) + '）' +
+          (nw.label || '班表') + nwTime;
+      } else {
+        nextHint = (day.leaveCategory || '休假') + ' · 下一班前好好休息。';
+      }
+      return '<article class="ticket">' +
+        '<section class="hero is-leave">' +
+        '<div class="hero-top"><span class="hero-kicker">' + esc(kicker) + '</span>' +
         '<span class="hero-status is-rest"><i></i>' + leaveStatus + '</span></div>' +
         '<div class="hero-shift">' + esc(day.label || day.leaveCategory || '放假') + '</div>' +
         '<p class="hero-leave-time">' + esc(day.leaveRange || '全天') + '</p>' +
-        '<p class="hero-leave-note">' + esc(day.leaveCategory || '休假') + ' · 下一班前好好休息。</p>' +
-        '</section>';
+        '<p class="hero-leave-note">' + esc(nextHint) + '</p>' +
+        '</section></article>';
     }
 
-    return '<section class="hero is-empty">' +
-      '<div class="hero-top"><span class="hero-kicker">' + kicker + '</span><span class="pill">無班表</span></div>' +
+    return '<article class="ticket">' +
+      '<section class="hero is-empty">' +
+      '<div class="hero-top"><span class="hero-kicker">' + esc(kicker) + '</span><span class="pill">無班表</span></div>' +
       '<div class="hero-shift">這天沒有班表</div>' +
       '<p class="hero-hint">' + (opts.multiStaff
-        ? '這個群組沒有排班資料，切換其他群組看看。'
+        ? '這個群組沒有排班資料。'
         : '可能是排班資料尚未建置，或所屬群組沒有 Schedule_S 資料。') + '</p>' +
       '<button class="hero-cta" type="button" data-action="' +
-      (live ? 'refresh-my' : 'retry-detail') + '">' + icon('refresh') + '重新整理</button>' +
-      '</section>';
+      (opts.detail ? 'retry-detail' : 'refresh-my') + '">' + icon('refresh') + '重新整理</button>' +
+      '</section></article>';
   }
 
   function staticDayStatus(day) {
@@ -573,7 +650,7 @@
     if (day.kind !== 'work' || !day.segments || !day.segments.length) {
       return { label: '無班表', cls: 'is-idle' };
     }
-    return { label: '班表', cls: 'is-idle' };
+    return { label: '已排班', cls: 'is-idle' };
   }
 
   function dayStatus(day) {
@@ -604,17 +681,6 @@
     return { label: '休息中', cls: 'is-rest' };
   }
 
-  function todayTimelineHTML(day, title) {
-    if (!day || day.kind !== 'work') return '';
-    var count = (day.segments || []).filter(function (s) { return s.kind === 'train'; }).length;
-    return '<div class="card mt-12">' +
-      '<div class="card-head"><h3 class="card-title">' + icon('list') + esc(title || '今日行程') + '</h3>' +
-      '<span class="card-sub">共 ' + count + ' 班</span></div>' +
-      '<div class="card-pad" style="padding-top:8px">' +
-      timelineHTML(day.segments, false, isToday(day.date)) + '</div>' +
-      '</div>';
-  }
-
   function timelineHTML(segments, compact, showNow) {
     if (!segments || !segments.length) {
       return '<div class="tl-empty">這天沒有班次資料</div>';
@@ -623,20 +689,23 @@
     var nowPlaced = false;
     var html = '<div class="tl' + (compact ? ' compact' : '') + '">';
     segments.forEach(function (s) {
-      // 同車次頁：在第一個還沒開始的區段前，標出「現在」位置
       if (showNow && !nowPlaced && s.startMs > now) {
         html += '<div class="now-line tl-now">現在 ' + esc(hhmmOf(now)) + '</div>';
         nowPlaced = true;
       }
       var isTrain = s.kind === 'train';
+      var isPast = showNow && s.endMs !== null && s.endMs <= now;
+      var isCurrent = showNow && s.startMs !== null && s.endMs !== null && now >= s.startMs && now < s.endMs;
+      var itemCls = 'tl-item' + (isPast ? ' is-past' : '') + (isCurrent ? ' is-now' : '');
       var title = isTrain
         ? '<span class="train-badge">' + esc(s.title) + '</span>'
         : esc(s.title);
+      if (isCurrent) title += '<span class="pill green">進行中</span>';
       var subtitle = isTrain
         ? esc(s.station) + ' → ' + esc(s.toStation || '')
         : esc(s.subtitle || '');
       var endText = s.end + (s.endDayOffset ? ' +' + s.endDayOffset : '');
-      html += '<div class="tl-item">' +
+      html += '<div class="' + itemCls + '">' +
         '<div class="tl-time">' + esc(s.start) + '<span class="end">' + esc(endText) + '</span></div>' +
         '<div class="tl-rail"><span class="tl-dot ' + esc(s.kind) + '"></span></div>' +
         '<div class="tl-main">' +
@@ -680,7 +749,7 @@
   }
 
   // ============================================================
-  // 首頁：當月班表
+  // 個人頁：就地展開月曆
   // ============================================================
   function monthKeyOf(iso) {
     return String(iso || '').slice(0, 7);
@@ -710,16 +779,8 @@
     var baseMonth = monthKeyOf(state.baseDate);
     var prevKey = shiftMonthKey(m.month, -1);
     var disablePrev = !!(baseMonth && prevKey < baseMonth);
-    var note = m.loading ? '載入中…' :
-      m.data && !m.data.missing ? '共 ' + (m.data.monthDays || 0) + ' 天' : '';
 
-    var html = '<div class="section-head"><h2 class="section-title">當月班表</h2>' +
-      '<div style="display:flex;align-items:center;gap:8px;min-width:0">' +
-      (note ? '<span class="section-note">' + esc(note) + '</span>' : '') +
-      '<button class="icon-btn" type="button" data-action="refresh-month" aria-label="重新整理當月班表">' +
-      icon('refresh', 'icon-sm') + '</button></div></div>';
-
-    html += '<div class="card month-card">' +
+    return '<div class="card month-card">' +
       '<div class="month-nav">' +
       '<button class="icon-btn" type="button" data-action="month-prev" aria-label="上個月"' +
       (disablePrev ? ' disabled' : '') + '>' + icon('chevron', 'flip') + '</button>' +
@@ -735,7 +796,6 @@
       '</div>' +
       monthBodyHTML() +
       '</div>';
-    return html;
   }
 
   function monthBodyHTML() {
@@ -771,7 +831,7 @@
       '<span><i class="work"></i>上班</span>' +
       '<span><i class="leave"></i>放假</span>' +
       '<span><i class="empty"></i>無班表</span>' +
-      '<span class="month-legend-note">點日期看當日班表</span></div>';
+      '<span class="month-legend-note">點日期看當日明細</span></div>';
     return html;
   }
 
@@ -832,7 +892,7 @@
     var m = state.month;
 
     if (!force && m.key === key && m.data) {
-      if (state.view === 'home') updateMonthSection();
+      if (state.view === 'home' && state.monthOpen) updateMonthSection();
       return;
     }
 
@@ -841,19 +901,19 @@
     m.loading = true;
     m.error = '';
     if (force) m.data = null;
-    if (state.view === 'home') updateMonthSection();
+    if (state.view === 'home' && state.monthOpen) updateMonthSection();
 
     api('monthSchedule', { name: state.name, month: month }).then(function (data) {
       if (state.month.key !== key) return;
       state.month.loading = false;
       state.month.error = '';
       state.month.data = data;
-      if (state.view === 'home') updateMonthSection();
+      if (state.view === 'home' && state.monthOpen) updateMonthSection();
     }).catch(function (err) {
       if (state.month.key !== key) return;
       state.month.loading = false;
       state.month.error = err.message;
-      if (state.view === 'home') updateMonthSection();
+      if (state.view === 'home' && state.monthOpen) updateMonthSection();
       toast('當月班表載入失敗：' + err.message, true);
     });
   }
@@ -871,7 +931,7 @@
   }
 
   // ============================================================
-  // 首頁：所有班表
+  // 總表頁（獨立分頁：全體班表 ＋ 組別篩選 ＋ 排序）
   // ============================================================
   function naturalCompare(a, b) {
     return String(a || '').localeCompare(String(b || ''), 'zh-Hant', {
@@ -880,27 +940,35 @@
     });
   }
 
-  function updateAllSchedulesSection() {
-    var el = $('#allSchedSection');
-    if (el) el.innerHTML = allSchedulesSectionHTML();
+  function renderRoster() {
+    var html = '<div class="view">' +
+      '<div class="page-head">' +
+      '<div class="page-head-main">' +
+      '<p class="page-kicker">ROSTER</p>' +
+      '<h2 class="page-title">總表</h2>' +
+      '<p class="page-sub">全體班表總覽，點擊姓名查看當日明細</p>' +
+      '</div>' +
+      '<button class="icon-btn" type="button" data-action="refresh-all" aria-label="重新整理總表">' +
+      icon('refresh', 'icon-sm') + '</button>' +
+      '</div>' +
+      '<div id="allSchedSection">' + allSchedulesBodyHTML() + '</div>' +
+      '</div>';
+    $('#main').innerHTML = html;
   }
 
-  function allSchedulesSectionHTML() {
-    var a = state.allSched;
-    var note = a.loading ? '載入中…' : a.data ? '共 ' + a.data.count + ' 筆' : '';
-    var html = '<div class="section-head"><h2 class="section-title">所有班表</h2>' +
-      '<div style="display:flex;align-items:center;gap:8px;min-width:0">' +
-      (note ? '<span class="section-note">' + esc(note) + '</span>' : '') +
-      '<button class="icon-btn" type="button" data-action="refresh-all" aria-label="重新整理所有班表">' +
-      icon('refresh', 'icon-sm') + '</button></div></div>';
+  function updateAllSchedulesSection() {
+    var el = $('#allSchedSection');
+    if (el) el.innerHTML = allSchedulesBodyHTML();
+  }
 
-    html += allDateNavHTML();
-    html += '<div class="card all-card">' +
+  function allSchedulesBodyHTML() {
+    return allDateNavHTML() +
+      '<div class="card all-card">' +
+      allGroupFilterHTML() +
       allSortHTML() +
       '<div id="allList">' + allListHTML() + '</div>' +
-      '<div class="all-foot">點擊有車長姓名的班表，查看該車長當日完整班表</div>' +
+      '<div class="all-foot">點擊有車長姓名的班表，查看該車長當日完整票卡</div>' +
       '</div>';
-    return html;
   }
 
   function allDateNavHTML() {
@@ -917,7 +985,7 @@
       ' <span class="week-wd" style="margin-top:0">' + esc(todayLabel) + '</span></div>' +
       '<div class="date-nav-sub">' + esc(allNavSub()) + '</div>' +
       '<input type="date" data-field="allDate" value="' + esc(a.date) + '" ' +
-      'min="' + esc(min) + '" max="' + esc(max) + '" aria-label="選擇所有班表日期">' +
+      'min="' + esc(min) + '" max="' + esc(max) + '" aria-label="選擇總表日期">' +
       '</div>' +
       '<button class="icon-btn" type="button" data-action="all-next" aria-label="後一天">' +
       icon('chevron') + '</button>' +
@@ -935,6 +1003,32 @@
       if (row.staff) staffKeys[row.staff.group + '_' + row.staff.name] = true;
     });
     return '共 ' + a.data.count + ' 筆 · ' + Object.keys(staffKeys).length + ' 位車長';
+  }
+
+  function allGroupFilterHTML() {
+    var a = state.allSched;
+    if (!a.data || !a.data.schedules || !a.data.schedules.length) return '';
+    var seen = {};
+    var groups = [];
+    a.data.schedules.forEach(function (row) {
+      var g = String(row.group || '').trim();
+      if (g && !seen[g]) {
+        seen[g] = true;
+        groups.push(g);
+      }
+    });
+    if (groups.length <= 1) return '';
+    groups.sort(naturalCompare);
+    if (a.group && !seen[a.group]) a.group = '';
+
+    var html = '<div class="group-filter-row" role="tablist" aria-label="篩選組別">' +
+      '<button class="chip' + (!a.group ? ' active' : '') + '" type="button" ' +
+      'data-action="filter-all-group" data-group="">全部</button>';
+    groups.forEach(function (g) {
+      html += '<button class="chip' + (a.group === g ? ' active' : '') + '" type="button" ' +
+        'data-action="filter-all-group" data-group="' + esc(g) + '">' + esc(groupText(g)) + '</button>';
+    });
+    return html + '</div>';
   }
 
   function allSortHTML() {
@@ -966,14 +1060,19 @@
     }
     if (a.error && !a.data) {
       return '<div style="padding:14px">' +
-        errorCardHTML('所有班表載入失敗', a.error, 'retry-all') + '</div>';
+        errorCardHTML('總表載入失敗', a.error, 'retry-all') + '</div>';
     }
-    if (!a.data) return '<div class="tl-empty">正在準備所有班表…</div>';
+    if (!a.data) return '<div class="tl-empty">正在準備總表…</div>';
     if (!a.data.schedules || !a.data.schedules.length) {
       return emptyHTML('這個日期沒有班表資料。');
     }
 
-    return sortedAllSchedules().map(function (row) {
+    var rows = sortedAllSchedules();
+    if (!rows.length) {
+      return emptyHTML('這個組別沒有班表資料。');
+    }
+
+    return rows.map(function (row) {
       var staff = row.staff;
       var name = staff ? staff.name : '未排班';
       var cls = 'all-row' + (staff ? '' : ' is-off');
@@ -1002,7 +1101,9 @@
 
   function sortedAllSchedules() {
     var a = state.allSched;
-    var list = ((a.data && a.data.schedules) || []).slice();
+    var list = ((a.data && a.data.schedules) || []).filter(function (row) {
+      return !a.group || String(row.group || '').trim() === a.group;
+    });
     var dir = a.dir || 1;
 
     function rowNumberCompare(x, y) {
@@ -1041,14 +1142,14 @@
       a.data = a.cache[date];
       a.loading = false;
       a.error = '';
-      if (state.view === 'home') updateAllSchedulesSection();
+      if (state.view === 'roster') updateAllSchedulesSection();
       return;
     }
 
     a.loading = true;
     a.error = '';
     if (force) a.data = null;
-    if (state.view === 'home') updateAllSchedulesSection();
+    if (state.view === 'roster') updateAllSchedulesSection();
 
     api('allSchedules', { date: date }).then(function (data) {
       if (state.allSched.date !== date) return;
@@ -1056,13 +1157,13 @@
       state.allSched.error = '';
       state.allSched.data = data;
       state.allSched.cache[date] = data;
-      if (state.view === 'home') updateAllSchedulesSection();
+      if (state.view === 'roster') updateAllSchedulesSection();
     }).catch(function (err) {
       if (state.allSched.date !== date) return;
       state.allSched.loading = false;
       state.allSched.error = err.message;
-      if (state.view === 'home') updateAllSchedulesSection();
-      toast('所有班表載入失敗：' + err.message, true);
+      if (state.view === 'roster') updateAllSchedulesSection();
+      toast('總表載入失敗：' + err.message, true);
     });
   }
 
@@ -1086,7 +1187,7 @@
   }
 
   // ============================================================
-  // 車長當日詳情（我的班表介面）
+  // 車長當日詳情（乘務票卡介面）
   // ============================================================
   var detailSeq = 0;
 
@@ -1096,7 +1197,7 @@
     date = String(date || '').trim();
     if (!name || !date) return;
 
-    from = from === 'search' || from === 'trains' ? from : 'home';
+    if (from !== 'roster' && from !== 'trains' && from !== 'search') from = 'home';
     state.detail = {
       open: true,
       from: from,
@@ -1189,15 +1290,11 @@
   }
 
   function detailLoadingHTML() {
-    return '<div class="hero is-empty" style="padding:20px;margin-top:12px">' +
+    return '<div class="ticket" style="padding:20px;margin-top:8px">' +
       '<div class="sk sk-line w40"></div>' +
-      '<div class="sk" style="height:34px;width:55%;margin-top:12px"></div>' +
+      '<div class="sk" style="height:32px;width:55%;margin-top:12px"></div>' +
       '<div class="sk sk-line w60" style="margin-top:12px"></div>' +
       '<div class="sk sk-block" style="margin-top:18px;height:52px"></div>' +
-      '</div>' +
-      '<div class="card skeleton-card" style="margin-top:12px">' +
-      '<div class="sk sk-line w40"></div>' +
-      '<div class="sk sk-block" style="margin-top:12px"></div>' +
       '</div>';
   }
 
@@ -1212,64 +1309,64 @@
 
     var html = '';
     if (total > 1) {
-      html += '<div class="section-head" style="margin-top:' + (index === 0 ? '14px' : '24px') + '">' +
+      html += '<div class="section-head" style="margin-top:' + (index === 0 ? '8px' : '22px') + '">' +
         '<h3 class="section-title"><span class="tag-group">' + esc(staff.group) + '</span>' +
         esc(staff.name) + '</h3>' +
         '<span class="section-note">' + esc(groupText(staff.group)) + '</span></div>';
-    } else {
-      html += '<div class="detail-staff">' + staffHeadHTML(staff, heroDay ? heroDay.label : '') + '</div>';
     }
 
     var kicker = heroDay ? fmtMD(heroDay.date) + '（' + (heroDay.weekday || '') + '）' : '';
-    html += heroHTML(heroDay, staff, {
+    var nextWork = heroDay && heroDay.kind === 'leave' ? findNextWorkDay(days, heroDay.date) : null;
+    html += ticketCardHTML(heroDay, staff, {
       live: !!(heroDay && heroDay.date === state.today),
       kicker: kicker,
-      multiStaff: total > 1
+      timelineTitle: '當日行程',
+      nextWork: nextWork,
+      multiStaff: total > 1,
+      detail: true
     });
-    html += todayTimelineHTML(heroDay, '當日行程');
 
     var weekDays = days.filter(function (day) { return !heroDay || day.date !== heroDay.date; });
-    html += sectionHeadHTML('接下來 7 天', '點日期看細節');
-    html += weekHTML(weekDays, staff);
+    if (weekDays.length) {
+      html += '<div class="section-head"><h3 class="section-title">接下來 7 天</h3>' +
+        '<span class="section-note">點日期展開細節</span></div>';
+      html += weekHTML(weekDays, staff);
+    }
     return html;
   }
 
-  function quickGridHTML() {
+  // ============================================================
+  // 查詢頁（頂部快速查詢膠囊 ＋ 班表／車次反查 ＋ 進階狀態查詢）
+  // ============================================================
+  function quickStripHTML() {
+    var s = state.search;
     var items = [
-      { key: 'live', title: '值乘中', icon: 'bolt', color: 'green' },
-      { key: 'who', title: '非值乘', icon: 'coffee', color: 'amber' },
-      { key: 'leave', title: '放假', icon: 'moon', color: 'blue' }
+      { key: 'live', kw: '值乘', title: '值乘中', icon: 'bolt', color: 'green' },
+      { key: 'who', kw: '中場', title: '非值乘', icon: 'coffee', color: 'amber' },
+      { key: 'leave', kw: '放假', title: '放假', icon: 'moon', color: 'blue' }
     ];
-    return '<div class="quick-grid">' + items.map(function (item) {
-      return '<button class="quick-btn" type="button" data-action="quick" data-quick="' + item.key + '"' +
-        ' aria-label="' + item.title + '">' +
-        '<span class="quick-ico ' + item.color + '">' + icon(item.icon) + '</span>' +
-        '<span class="quick-title">' + item.title + '</span></button>';
-    }).join('') + '</div>';
+    return '<div class="quick-strip">' +
+      '<div class="quick-strip-label">快速查詢（現在狀態）</div>' +
+      '<div class="quick-grid">' + items.map(function (item) {
+        var active = s.tab === 'status' && s.keyword === item.kw &&
+          !s.startTime && !s.endTime && !s.station && s.date === state.today &&
+          (s.loading || (s.result && s.result.tab === 'status'));
+        return '<button class="quick-btn' + (active ? ' is-active' : '') + '" type="button" ' +
+          'data-action="quick" data-quick="' + item.key + '" aria-label="' + item.title + '">' +
+          '<span class="quick-ico ' + item.color + '">' + icon(item.icon) + '</span>' +
+          '<span class="quick-title">' + item.title + '</span></button>';
+      }).join('') + '</div></div>';
   }
 
-  function queryCTAHTML() {
-    return '<button class="query-cta" type="button" data-action="go-search">' +
-      '<span class="query-cta-main">' +
-      '<span class="query-cta-title">' + icon('search', 'icon-sm') + '完整查詢</span>' +
-      '<span class="query-cta-sub">姓名、車次、值乘、非值乘、放假</span></span>' +
-      '<span class="query-cta-tiles">' +
-      '<span class="query-tile">名</span><span class="query-tile">車</span>' +
-      '<span class="query-tile">況</span><span class="query-tile">站</span></span>' +
-      icon('chevron', 'chev') +
-      '</button>';
-  }
-
-  // ============================================================
-  // 查詢頁
-  // ============================================================
   function renderSearch() {
     var s = state.search;
     var html = '<div class="view">' +
       '<div class="page-head">' +
+      '<div class="page-head-main">' +
       '<p class="page-kicker">SEARCH</p>' +
       '<h2 class="page-title">查詢</h2>' +
-      '</div>' +
+      '</div></div>' +
+      quickStripHTML() +
       searchTabsHTML() +
       '<form class="card form-card" id="searchForm" novalidate>' + searchFormHTML(s.tab) + '</form>' +
       '<div id="searchResults">' + searchResultsHTML() + '</div>' +
@@ -1279,8 +1376,8 @@
 
   function searchTabsHTML() {
     var tabs = [
-      { key: 'lookup', label: '班表' },
-      { key: 'status', label: '狀態' }
+      { key: 'lookup', label: '班表 / 車次' },
+      { key: 'status', label: '進階狀態' }
     ];
     return '<div class="seg seg-2" role="tablist">' + tabs.map(function (t) {
       return '<button type="button" role="tab" data-action="search-tab" data-tab="' + t.key + '" ' +
@@ -1295,7 +1392,7 @@
 
   function lookupFormHTML() {
     var s = state.search;
-    return '<div class="field"><div class="label">姓名或車次</div>' +
+    return '<div class="field"><div class="label">姓名或車次 <span class="opt">空格分隔可查多筆</span></div>' +
       '<input class="input" type="text" data-field="lookup" list="staffOptions" ' +
       'value="' + esc(s.lookup) + '" placeholder="例如：小林、李美華 或 3178、3257" autocomplete="off" ' +
       'autocapitalize="off" spellcheck="false">' +
@@ -1306,7 +1403,7 @@
       '<div class="toggle">' +
       '<button type="button" data-action="set-mode" data-mode="detail" class="' + (s.mode === 'detail' ? 'active' : '') + '">完整</button>' +
       '<button type="button" data-action="set-mode" data-mode="simple" class="' + (s.mode === 'simple' ? 'active' : '') + '">精簡</button>' +
-      '</div><div class="field-note">完整：班表含報到、中場、後整；車次含當日完整班表。精簡：只列車次或命中區段。</div></div>' +
+      '</div></div>' +
       '<button class="btn-primary" type="submit">' + icon('search') + '查詢班表</button>';
   }
 
@@ -1332,12 +1429,12 @@
       '</div>' +
       ((s.startTime || s.endTime) ? '<div class="chip-row"><button type="button" class="chip" data-action="clear-time">清除時間，改用現在</button></div>' : '') +
       '</div>' +
-      (isLeave ? '<div class="field-note" style="margin-top:-4px">放假查詢不需要時間，會直接列出跨夜、休息日與例假。</div>' : '') +
+      (isLeave ? '<div class="field-note" style="margin:-4px 0 12px">放假查詢會直接列出跨夜、休息日與例假。</div>' : '') +
       '<div class="field' + (isLeave ? ' hidden' : '') + '"><div class="label">車站 <span class="opt">選填</span></div>' +
       '<input class="input" type="text" data-field="station" list="stationOptions" ' +
       'value="' + esc(s.station) + '" placeholder="例如：嘉義；留空查全部" autocomplete="off">' +
       '<div class="field-note">' + (isMid
-        ? '指定車站＝查詢該站非值乘（中場休息）的車長；留空則依車站分組列出。'
+        ? '指定車站＝查詢該站非值乘車長；留空依車站分組。'
         : '值乘以起站比對；留空查全部。') + '</div></div>' +
       '<button class="btn-primary" type="submit">' + icon('clock') + '查詢狀態</button>';
   }
@@ -1438,7 +1535,7 @@
     if (info.kind === 'train') {
       return '將反查 ' + info.trains.length + ' 個車次：' + tokensLabel(info.trains, 5);
     }
-    return '姓名看班表、車次反查車長；可用空格或逗號分隔多筆。';
+    return '自動辨識姓名或車次，支援多筆查詢。';
   }
 
   function lookupHintHTML() {
@@ -1637,7 +1734,7 @@
     if (!s.result || s.result.tab !== s.tab) {
       return '<div class="results"><div class="hint-card">' +
         '<span class="empty-ico">' + icon('search') + '</span>' +
-        '<span>輸入條件後按查詢，結果會顯示在這裡。</span>' +
+        '<span>可點上方快速查詢，或輸入條件後按查詢。</span>' +
         '</div></div>';
     }
 
@@ -1874,19 +1971,33 @@
   var searchSeq = 0;
 
   // ============================================================
-  // 全部車次頁
+  // 車次頁（單行搜尋 ＋ 快捷開關 ＋ 收合式篩選面板）
   // ============================================================
+  function activeTrainFilterCount() {
+    var t = state.trains;
+    return (t.from ? 1 : 0) + (t.to ? 1 : 0) + (t.direction ? 1 : 0);
+  }
+
+  function hasAnyTrainFilter() {
+    var t = state.trains;
+    return !!(t.q || t.from || t.to || t.direction || t.upcoming);
+  }
+
   function renderTrains() {
     var t = state.trains;
     var min = state.baseDate || addDaysISO(state.today, -3650);
     var max = addDaysISO(state.today, 365);
     var todayLabel = isToday(t.date) ? '今天' : '週' + weekdayOf(t.date);
+    var filterCount = activeTrainFilterCount();
 
     var html = '<div class="view">' +
       '<div class="page-head">' +
+      '<div class="page-head-main">' +
       '<p class="page-kicker">TRAINS</p>' +
-      '<h2 class="page-title">全部車次</h2>' +
-      '<p class="page-sub">依開車時間排序，同時間再依起站、抵達時間排列</p>' +
+      '<h2 class="page-title">車次</h2>' +
+      '</div>' +
+      '<button class="icon-btn" type="button" data-action="retry-trains" aria-label="重新整理車次">' +
+      icon('refresh', 'icon-sm') + '</button>' +
       '</div>' +
       '<div class="date-nav">' +
       '<button class="icon-btn" type="button" data-action="train-prev" aria-label="前一天">' +
@@ -1902,12 +2013,23 @@
       icon('chevron') + '</button>' +
       (isToday(t.date) ? '' : '<button class="today-chip" type="button" data-action="train-today">今天</button>') +
       '</div>' +
-      '<div class="filters card" style="padding:12px">' +
+      '<div class="train-toolbar">' +
       '<div class="search-wrap">' + icon('search') +
       '<input class="input" type="search" data-field="trainQ" value="' + esc(t.q) + '" ' +
       'placeholder="搜尋車次、車站或車長" autocomplete="off" autocapitalize="off" spellcheck="false">' +
       '</div>' +
-      '<div class="filter-grid">' +
+      '<div class="train-quick-bar">' +
+      '<label class="switch-pill' + (t.upcoming ? ' is-on' : '') + '">' +
+      '<input type="checkbox" data-field="trainUpcoming"' + (t.upcoming ? ' checked' : '') + '>' +
+      '只看未開</label>' +
+      '<button class="pill-btn' + (t.filtersOpen || filterCount ? ' active' : '') + '" type="button" ' +
+      'id="trainFilterBtn" data-action="toggle-train-filters" aria-expanded="' + t.filtersOpen + '">' +
+      icon('filter', 'icon-sm') + '篩選條件' + (filterCount ? ' (' + filterCount + ')' : '') + '</button>' +
+      '<button class="chip' + (hasAnyTrainFilter() ? '' : ' hidden') + '" type="button" ' +
+      'id="trainClearBtn" data-action="clear-train-filters">清除</button>' +
+      '</div>' +
+      '<div class="card train-filter-panel' + (t.filtersOpen ? '' : ' hidden') + '" id="trainFilterPanel">' +
+      '<div class="filter-grid filter-grid-3">' +
       '<label class="filter-box"><span class="filter-label">起站</span>' +
       '<select class="select" data-field="trainFrom" aria-label="篩選起站">' +
       stationOptionsHTML(t.from, '全部起站') + '</select></label>' +
@@ -1917,18 +2039,31 @@
       '<label class="filter-box"><span class="filter-label">方向</span>' +
       '<select class="select" data-field="trainDirection" aria-label="篩選方向">' +
       directionOptionsHTML(t.direction) + '</select></label>' +
-      '<label class="filter-box filter-box-switch"><span class="filter-label">開車狀態</span>' +
-      '<span class="switch"><input type="checkbox" data-field="trainUpcoming"' +
-      (t.upcoming ? ' checked' : '') + '><span class="track"></span>只看未開</span></label>' +
-      '</div>' +
-      '</div>' +
-      '<div class="list-meta"><span id="trainMeta">' + esc(trainMetaText()) + '</span>' +
-      '<button class="chip" type="button" data-action="retry-trains">' +
-      icon('refresh', 'icon-sm') + '重新整理</button></div>' +
+      '</div></div></div>' +
+      '<div class="list-meta"><span id="trainMeta">' + esc(trainMetaText()) + '</span></div>' +
       '<div id="trainList">' + trainListHTML() + '</div>' +
       '</div>';
 
     $('#main').innerHTML = html;
+  }
+
+  function syncTrainToolbar() {
+    var t = state.trains;
+    var count = activeTrainFilterCount();
+    var filterBtn = $('#trainFilterBtn');
+    if (filterBtn) {
+      filterBtn.classList.toggle('active', !!(t.filtersOpen || count));
+      filterBtn.setAttribute('aria-expanded', String(!!t.filtersOpen));
+      filterBtn.innerHTML = icon('filter', 'icon-sm') + '篩選條件' + (count ? ' (' + count + ')' : '');
+    }
+    var panel = $('#trainFilterPanel');
+    if (panel) panel.classList.toggle('hidden', !t.filtersOpen);
+    var clearBtn = $('#trainClearBtn');
+    if (clearBtn) clearBtn.classList.toggle('hidden', !hasAnyTrainFilter());
+    var upcomingInput = $('[data-field="trainUpcoming"]');
+    if (upcomingInput && upcomingInput.parentNode) {
+      upcomingInput.parentNode.classList.toggle('is-on', !!t.upcoming);
+    }
   }
 
   function trainNavSub() {
@@ -1944,7 +2079,7 @@
     if (!t.data) return t.loading ? '正在讀取車次…' : '—';
     var total = t.data.trains.length;
     var shown = filteredTrains().length;
-    if (shown === total) return '共 ' + total + ' 班';
+    if (shown === total) return '共 ' + total + ' 班 · 依開車時間排序';
     return '顯示 ' + shown + ' / ' + total + ' 班';
   }
 
@@ -2076,6 +2211,7 @@
   }
 
   function updateTrainList() {
+    syncTrainToolbar();
     var sub = $('#trainNavSub');
     if (sub) sub.textContent = trainNavSub();
     var meta = $('#trainMeta');
@@ -2273,7 +2409,7 @@
   }
 
   function switchView(view) {
-    if (view !== 'home' && view !== 'search' && view !== 'trains') return;
+    if (view !== 'home' && view !== 'roster' && view !== 'trains' && view !== 'search') return;
     state.view = view;
     state.detail.open = false;
     state.sheet = false;
@@ -2286,7 +2422,12 @@
       ensureBootstrap().then(function (data) {
         if (!data) return;
         if (state.name && !state.my && !state.myLoading) loadMySchedule();
-        if (state.name) loadMonthSchedule(false);
+        if (state.name && state.monthOpen) loadMonthSchedule(false);
+      });
+    } else if (view === 'roster') {
+      renderRoster();
+      ensureBootstrap().then(function (data) {
+        if (!data) return;
         loadAllSchedules(false);
       });
     } else if (view === 'search') {
@@ -2315,7 +2456,9 @@
 
     s.tab = 'status';
     s.keyword = key === 'who' ? '中場' : key === 'leave' ? '放假' : '值乘';
-    switchView('search');
+    s.loading = true;
+    if (state.view !== 'search') switchView('search');
+    else renderSearch();
     runSearch();
   }
 
@@ -2376,6 +2519,8 @@
         state.my = null;
         state.myLoading = false;
         state.myError = '';
+        state.selectedDate = state.today;
+        state.monthOpen = false;
         state.month.month = monthKeyOf(state.today);
         state.month.key = '';
         state.month.data = null;
@@ -2401,6 +2546,7 @@
         state.my = null;
         state.myLoading = false;
         state.myError = '';
+        state.selectedDate = state.today;
         state.month.month = monthKeyOf(state.today);
         state.month.key = '';
         state.month.data = null;
@@ -2418,11 +2564,25 @@
           if (state.view === 'home') renderHome();
           else if (state.view === 'search') renderSearch();
           loadMySchedule();
-          loadMonthSchedule(false);
+          if (state.monthOpen) loadMonthSchedule(false);
         }
         toast('已設定為「' + name + '」');
         return;
       }
+
+      case 'select-day': {
+        var date = el.getAttribute('data-date') || '';
+        if (!date || date === state.selectedDate) return;
+        state.selectedDate = date;
+        renderHome();
+        return;
+      }
+
+      case 'toggle-month':
+        state.monthOpen = !state.monthOpen;
+        renderHome();
+        if (state.monthOpen && state.name) loadMonthSchedule(false);
+        return;
 
       case 'toggle-week': {
         var key = el.getAttribute('data-key') || '';
@@ -2442,6 +2602,7 @@
           return;
         }
         loadMySchedule();
+        if (state.monthOpen) loadMonthSchedule(true);
         return;
 
       case 'retry-my':
@@ -2461,6 +2622,20 @@
 
       case 'retry-trains':
         loadTrains(true);
+        return;
+
+      case 'toggle-train-filters':
+        t.filtersOpen = !t.filtersOpen;
+        syncTrainToolbar();
+        return;
+
+      case 'clear-train-filters':
+        t.q = '';
+        t.from = '';
+        t.to = '';
+        t.direction = '';
+        t.upcoming = false;
+        renderTrains();
         return;
 
       case 'quick':
@@ -2554,6 +2729,11 @@
       case 'refresh-all':
       case 'retry-all':
         loadAllSchedules(true);
+        return;
+
+      case 'filter-all-group':
+        state.allSched.group = el.getAttribute('data-group') || '';
+        updateAllSchedulesSection();
         return;
 
       case 'sort-all': {
@@ -2720,7 +2900,7 @@
       main.innerHTML = '<div class="view"><div class="card" style="padding:20px">' +
         '<div class="error-card"><strong>頁面載入失敗</strong>' + esc(message) +
         '<button type="button" onclick="location.reload()">重新整理</button></div>' +
-        '<p style="margin:12px 2px 0;font-size:11px;line-height:1.6;color:#71827a">' +
+        '<p style="margin:12px 2px 0;font-size:11px;line-height:1.6;color:#6e7872">' +
         '請確認網路連線與 docs/config.js 的 API_URL 設定；本機預覽請執行 test/open-preview.ps1。</p>' +
         '</div></div>';
     }

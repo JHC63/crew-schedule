@@ -63,8 +63,12 @@ $preview = @'
         return;
       }
       if (hash.indexOf('quick-') === 0) {
-        var quick = document.querySelector('[data-quick="' + hash.slice(6) + '"]');
-        if (quick) quick.click();
+        var searchTab = document.querySelector('.tab[data-nav="search"]');
+        if (searchTab) searchTab.click();
+        setTimeout(function () {
+          var quick = document.querySelector('[data-quick="' + hash.slice(6) + '"]');
+          if (quick) quick.click();
+        }, 120);
         return;
       }
       var tab = document.querySelector('.tab[data-nav="' + hash + '"]');
@@ -126,21 +130,31 @@ $preview = @'
 
     (async function () {
       await wait(2000);
-      ok(!!q('.hero'), '首頁英雄卡');
-      ok(qa('.week-row').length === 7, '首頁 7 天列表（' + qa('.week-row').length + '）');
-      ok(!q('.week-row.is-today'), '7 天列表從明天開始（不含今天）');
+      // 導覽列四分頁：個人 / 總表 / 車次 / 查詢
+      ok(qa('.tab').length === 4, '底部導覽列四個分頁（' + qa('.tab').length + '）');
+      ok(qa('.tab').map(function (t) { return t.textContent.trim(); }).join('/') === '個人/總表/車次/查詢', '底部導覽名稱為個人/總表/車次/查詢');
+
+      // 個人頁：乘務票卡＋橫向 7 天日期條＋就地月曆
+      ok(!!q('.ticket .hero'), '個人頁乘務票卡');
       ok(!!q('.tl-now'), '今日行程顯示現在時間線');
+      ok(qa('.week-strip .strip-day').length === 7, '個人頁橫向 7 天日期條（' + qa('.week-strip .strip-day').length + '）');
+      ok(!q('#allSchedSection'), '個人頁不堆疊總表');
+      ok(!q('.quick-grid'), '個人頁不堆疊快速查詢');
 
-      var weekBtn = q('.week-row');
-      weekBtn.click();
+      var secondDay = qa('.week-strip .strip-day')[1];
+      var secondDate = secondDay.getAttribute('data-date');
+      secondDay.click();
       await wait(120);
-      ok(weekBtn.getAttribute('aria-expanded') === 'true', '7 天列表展開');
-      weekBtn.click();
+      ok(q('.week-strip .strip-day.is-selected').getAttribute('data-date') === secondDate, '點日期條切換該日票卡');
+      qa('.week-strip .strip-day')[0].click();
       await wait(120);
-      ok(weekBtn.getAttribute('aria-expanded') === 'false', '7 天列表收合');
+      ok(q('.week-strip .strip-day.is-selected').getAttribute('data-date') === '2026-11-18', '切回今日票卡');
 
-      // 當月班表
-      ok(!!q('#monthSection .month-card'), '首頁當月班表');
+      // 就地展開月曆
+      ok(!q('#monthSection'), '月曆預設收合保持首屏清爽');
+      q('[data-action="toggle-month"]').click();
+      await wait(800);
+      ok(!!q('#monthSection .month-card'), '點擊月曆展開當月班表');
       ok(qa('#monthSection .month-day:not(.is-blank)').length === 30, '當月日曆 30 天（' + qa('#monthSection .month-day:not(.is-blank)').length + '）');
       ok(qa('#monthSection .month-day.is-work').length > 0, '當月日曆有上班日');
       q('[data-action="month-prev"]').click();
@@ -150,46 +164,75 @@ $preview = @'
       await wait(800);
       ok(q('#monthSection .month-nav-main strong').textContent.indexOf('11 月') >= 0, '當月班表切回本月');
 
-      // 所有班表
-      ok(!!q('#allSchedSection .all-card'), '首頁所有班表');
-      ok(qa('#allSchedSection .all-row').length === 14, '所有班表列出 14 列（' + qa('#allSchedSection .all-row').length + '）');
+      // 月曆點日期 → 詳情
+      var dayBtn = q('#monthSection .month-day[data-date="2026-11-19"]');
+      dayBtn.click();
+      await wait(900);
+      ok(q('.detail-title') && q('.detail-title').textContent === '小林', '月曆點日期開啟當日詳情');
+      ok(qa('.detail-view .week-row').length === 7, '詳情頁列出接下來 7 天');
+      var weekBtn = q('.detail-view .week-row');
+      weekBtn.click();
+      await wait(120);
+      ok(weekBtn.getAttribute('aria-expanded') === 'true', '詳情頁 7 天列表展開');
+      weekBtn.click();
+      await wait(120);
+      ok(weekBtn.getAttribute('aria-expanded') === 'false', '詳情頁 7 天列表收合');
+      q('[data-action="close-detail"]').click();
+      await wait(700);
+      ok(!q('.detail-view') && !!q('.hero'), '關閉詳情回個人頁');
+
+      q('[data-action="toggle-month"]').click();
+      await wait(120);
+      ok(!q('#monthSection'), '收合月曆');
+
+      // 總表頁（原所有班表）
+      q('.tab[data-nav="roster"]').click();
+      await wait(900);
+      ok(!!q('.tab[data-nav="roster"].active'), '切換到總表頁');
+      ok(!!q('#allSchedSection .all-card'), '總表卡片顯示');
+      ok(qa('#allSchedSection .all-row').length === 14, '總表列出 14 列（' + qa('#allSchedSection .all-row').length + '）');
       var allText = q('#allSchedSection').textContent;
-      ok(allText.indexOf('小林') >= 0 && allText.indexOf('李美華') >= 0 && allText.indexOf('陳大明') >= 0, '所有班表對到當日車長');
-      ok(qa('#allSchedSection .sort-chip').length === 4, '所有班表四種排序');
+      ok(allText.indexOf('小林') >= 0 && allText.indexOf('李美華') >= 0 && allText.indexOf('陳大明') >= 0, '總表對到當日車長');
+      ok(qa('#allSchedSection .sort-chip').length === 4, '總表四種排序');
+      var groupBtns = qa('[data-action="filter-all-group"]');
+      ok(groupBtns.length > 1, '總表提供組別快速篩選');
+      groupBtns[1].click();
+      await wait(150);
+      ok(qa('#allSchedSection .all-row').length > 0 && qa('#allSchedSection .all-row').length < 14, '總表組別篩選生效');
+      q('[data-action="filter-all-group"][data-group=""]').click();
+      await wait(150);
+      ok(qa('#allSchedSection .all-row').length === 14, '總表切回全部組別');
       q('[data-action="sort-all"][data-sort="on"]').click();
       await wait(200);
       ok(q('[data-action="sort-all"][data-sort="on"]').classList.contains('active'), '上班時間排序啟用');
       q('[data-action="sort-all"][data-sort="number"]').click();
       await wait(200);
 
-      // 點所有班表列 → 車長當日詳情
+      // 點總表列 → 車長當日詳情 → 回到總表
       var koRow = qa('#allSchedSection .all-row').filter(function (r) { return r.textContent.indexOf('小林') >= 0; })[0];
-      ok(!!koRow, '所有班表有小林的列');
+      ok(!!koRow, '總表有小林的列');
       koRow.click();
       await wait(900);
-      ok(q('.detail-title') && q('.detail-title').textContent === '小林', '所有班表開啟車長當日詳情');
-      ok(!!q('.detail-view .hero'), '詳情使用我的班表介面（英雄卡）');
+      ok(q('.detail-title') && q('.detail-title').textContent === '小林', '總表開啟車長當日詳情');
+      ok(!!q('.detail-view .hero'), '詳情使用乘務票卡介面');
       q('[data-action="close-detail"]').click();
       await wait(700);
-      ok(!q('.detail-view') && !!q('.hero'), '關閉詳情回首頁');
+      ok(!q('.detail-view') && !!q('.tab[data-nav="roster"].active'), '關閉詳情回到總表頁');
 
-      // 月曆點日期 → 詳情
-      var dayBtn = q('#monthSection .month-day[data-date="2026-11-19"]');
-      dayBtn.click();
-      await wait(900);
-      ok(q('.detail-title') && q('.detail-title').textContent === '小林', '月曆點日期開啟當日詳情');
-      q('[data-action="close-detail"]').click();
-      await wait(700);
-
+      // 查詢頁（快速查詢已整合進查詢頁頂部）
+      q('.tab[data-nav="search"]').click();
+      await wait(300);
+      ok(!!q('.tab[data-nav="search"].active'), '切換到查詢頁');
       var quick = q('[data-quick="live"]');
-      ok(!!quick, '快速查詢按鈕');
+      ok(!!quick, '查詢頁含快速查詢按鈕');
       ok(q('[data-quick="who"]').textContent.indexOf('非值乘') >= 0, '快速查詢顯示非值乘');
+      ok(!q('[data-quick="station"]'), '車站休息快捷已移除');
+      ok(qa('.quick-btn').length === 3, '快速查詢三格');
       ok(getComputedStyle(q('.quick-grid')).gridTemplateColumns.split(' ').length === 3, '快速查詢三格同一列');
       quick.click();
       await wait(800);
-      ok(!!q('.tab[data-nav="search"].active'), '快速查詢切到查詢頁');
       ok(!!q('.results-head'), '快速查詢有結果');
-      ok(qa('[data-action="search-tab"]').length === 2, '查詢頁只剩兩個頁籤');
+      ok(qa('[data-action="search-tab"]').length === 2, '查詢頁兩個頁籤');
       ok(!!q('[data-field="station"]'), '狀態表單含車站欄位');
       ok(qa('[data-action="set-days"]').length === 0, '狀態頁沒有多日選項');
 
@@ -272,10 +315,16 @@ $preview = @'
       await wait(700);
       ok(qa('.matched-row').length >= 2, '多車次反查命中');
 
+      // 車次頁（收合式篩選面板）
       q('.tab[data-nav="trains"]').click();
       await wait(800);
       ok(qa('#trainList .train-row').length > 0, '全部車次列表');
       ok(!!q('#trainList .now-line'), '車次頁顯示現在時間線');
+      ok(q('#trainFilterPanel').classList.contains('hidden'), '車次進階篩選預設收合');
+      q('[data-action="toggle-train-filters"]').click();
+      await wait(120);
+      ok(!q('#trainFilterPanel').classList.contains('hidden'), '車次進階篩選展開');
+
       var stationOpts = qa('[data-field="trainFrom"] option').map(function (o) { return o.value; }).filter(Boolean);
       ok(stationOpts[0] === '七堵' && stationOpts.indexOf('嘉義') < stationOpts.indexOf('潮州'), '車站依站序排列');
 
@@ -306,11 +355,7 @@ $preview = @'
       var forwardText = q('#trainList').textContent;
       ok(forwardText.indexOf('2274便') >= 0 && forwardText.indexOf('3257') < 0, '便字後綴不影響方向判斷');
 
-      ['trainFrom', 'trainTo', 'trainDirection'].forEach(function (field) {
-        var select = q('[data-field="' + field + '"]');
-        select.value = '';
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-      });
+      q('[data-action="clear-train-filters"]').click();
       await wait(200);
       ok(qa('#trainList .train-row').length > 1, '清除車次篩選');
 
@@ -351,11 +396,7 @@ $preview = @'
       await wait(700);
       ok(qa('#trainList .train-row').length > 0, '關閉詳情回到車次頁');
 
-      q('.tab[data-nav="home"]').click();
-      await wait(600);
-      ok(!q('[data-quick="station"]'), '車站休息快捷已移除');
-      ok(qa('.quick-btn').length === 3, '快速查詢剩三格');
-
+      // 姓名設定面板
       q('#nameBtn').click();
       await wait(250);
       ok(!!q('#nameSearch'), '姓名面板開啟');
@@ -370,7 +411,7 @@ $preview = @'
 
       q('.tab[data-nav="home"]').click();
       await wait(900);
-      ok(!!q('.hero'), '回首頁顯示班表');
+      ok(!!q('.ticket .hero'), '回個人頁顯示班表');
 
       q('#nameBtn').click();
       await wait(200);
