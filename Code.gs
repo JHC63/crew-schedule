@@ -144,27 +144,16 @@ function buildReplyText_(rawMessage) {
   }
 
   // ==========================================
-  // 系統診斷指令：比對 Staff 與 Schedule_S 的群組資料
-  // ==========================================
-  if (message === '診斷' || message === '檢查') {
-    try {
-      return buildSystemDiagnostic();
-    } catch (error) {
-      return `診斷失敗: ${error.message}`;
-    }
-  }
-
-  // ==========================================
   // 已移除的舊關鍵字（值乘／中場／放假／簡單／詳細／who）
   // 與「車站＋時段」格式（含 HH:MM 的查詢）：導引改用網頁版
-  // LINE 僅保留：車長姓名／車次／班表／日夜休（可加日期）
+  // LINE 僅保留：姓名（車長／機班）／車次／上班／日夜休（可加日期）
   // ==========================================
   const legacyTokens = message.toLowerCase().split(/\s+/).filter(Boolean);
   const isStationTimeQuery = legacyTokens.some(t => /^\d{1,2}:\d{2}/.test(t));
   if (isStationTimeQuery ||
       legacyTokens.some(t => t === '值乘' || t === '中場' || t === '放假' ||
                              t === '簡單' || t === '詳細' || t === 'who')) {
-    return '狀態查詢（值乘／中場／放假）、班表明細（簡單／詳細／who）與車站時段查詢已停止支援。\n請改用網頁版查詢。\nLINE 僅支援：車長姓名、車次、班表、日／夜／休（可加日期）。';
+    return '狀態查詢（值乘／中場／放假）、班表明細（簡單／詳細／who）與車站時段查詢已停止支援。\n請改用網頁版查詢。\nLINE 僅支援：姓名（車長／機班）、車次、上班、日／夜／休（可加日期）。';
   }
 
   const inputParts = message.split(/\s+/).filter(Boolean);
@@ -229,8 +218,8 @@ function buildReplyText_(rawMessage) {
         // 字典分類邏輯 (Lexical Routing)
         if (['日', '夜', '休'].includes(kw)) {
           currentGroup.shifts.push(kw);
-        } else if (kw === '班表') {
-          // 觸發班表過濾
+        } else if (kw === '上班') {
+          // 觸發當日上班人員過濾（不含機班）
           currentGroup.isWorkingOnly = true;
         } else if (/\d/.test(kw)) {
           currentGroup.trains.push(kw);
@@ -260,63 +249,26 @@ function buildReplyText_(rawMessage) {
  */
 function getTutorialMessage() {
   return `🤖 班表查詢系統教學 🤖
-可直接輸入員工姓名查詢「今日」班表，或以「日期」開頭進行進階查詢。條件之間請用「空白鍵」隔開。
+可直接輸入姓名或車次查詢「今日」班表，或在前方加上「日期」指定日期。條件間請用空白鍵隔開。
 
-1️⃣ 【員工查詢】(支援多日與預設今日)
-當日查詢：小林（「車長姓名 小林」也可以）
+1️⃣ 【姓名查詢】（車長、機班／司機員、日管／日內）
+今日查詢：小林（也可加「車長 小林」「機班 王小明」）
 單日查詢：7.24 小林
 多日查詢：7.24,7.25 小林
 區間查詢：7.24-7.26 小林
 
-2️⃣ 【車次與班別反查】
-查車次：7.24 132（「車次 132」也可以）
-查班別：7.24 日 (日管/日內適用)
+2️⃣ 【車次反查】（同時查車長與機班）
+今日車次：132（「車次 132」也可以）
+指定日期：7.24 132
 
-3️⃣ 【進階過濾】(交集確認)
-誰有班表：7.24 班表 (列出所有非休息日/例假的員工)
-姓名+車次：7.24 小林 132
+3️⃣ 【上班與班別查詢】
+當日上班：7.24 上班（列出當日有班的車長與日管／日內，不含機班）
+班別反查：7.24 日（日／夜／休，日管／日內適用）
 
-※ 提示：日期格式支援 7/24 或 7.24。
-※ 僅支援：車長姓名、車次、班表、日／夜／休（可加日期）。
-※ 狀態（值乘／中場／放假）、班表明細（簡單／詳細／who）與車站時段查詢已移除，請改用網頁版。`;
-}
+4️⃣ 【交集查詢】
+姓名＋車次：7.24 小林 132
 
-/**
- * 系統診斷訊息建構器：列出 Staff 與 Schedule_S 兩邊的群組比對，
- * 用於排查「查無此車長資料／群組沒有車長班表資料」的設定問題。
- */
-function buildSystemDiagnostic() {
-  const lines = ['🔧 系統診斷'];
-  lines.push(`試算表 ID：${CONFIG.SPREADSHEET_ID}`);
-  try {
-    const ctx = loadScheduleSContext();
-    const totalRows = Object.values(ctx.scheduleSMap)
-      .reduce((sum, slot) => sum + slot.rows.length, 0);
-    const staffGroups = {};
-    ctx.staffList.forEach(s => { staffGroups[s.group] = (staffGroups[s.group] || 0) + 1; });
-    const staffLine = Object.keys(staffGroups).sort()
-      .map(g => `${g} ${staffGroups[g]} 人`).join('、') || '（無）';
-    const schedGroups = Object.keys(ctx.cycleLengthByGroup).sort();
-    const schedLine = schedGroups
-      .map(g => `${g}（週期 ${ctx.cycleLengthByGroup[g]}）`).join('、') || '（無）';
-
-    lines.push(`Staff 車長：${ctx.staffList.length} 人（${staffLine}）`);
-    lines.push(`Schedule_S：${totalRows} 筆，群組 ${schedLine}`);
-    lines.push(`Schedule_S 欄位：${ctx.scheduleSColumns.join('、') || '（無表頭）'}`);
-    lines.push(`納入班表查詢的車長：${ctx.activeStaff.length} 人`);
-
-    const notInScheduleS = Object.keys(staffGroups)
-      .filter(g => !(ctx.cycleLengthByGroup[g] > 0)).sort();
-    if (notInScheduleS.length) {
-      lines.push(`⚠️ Staff 有、Schedule_S 沒有的群組：${notInScheduleS.join('、')}`);
-      lines.push('→ 這些群組的車長在網頁版班表會查無，請確認 Schedule_S 工作表的 Group／Index 欄。');
-    } else {
-      lines.push('✅ Staff 與 Schedule_S 的群組一致');
-    }
-  } catch (error) {
-    lines.push(`❌ 讀取失敗：${error.message}`);
-  }
-  return lines.join('\n');
+※ 提示：日期支援 7/24 或 7.24，單次最多查詢 ${CONFIG.MAX_QUERY_DAYS} 天。`;
 }
 
 function parseDateInput(inputStr) {
@@ -368,7 +320,7 @@ function formatDateOutput(d) {
 
 // ============================================================
 // 以下為資料載入與查詢核心：Schedule_S 車長班表
-// （LINE 僅供姓名／車次／班表／日夜休查詢；狀態與明細請用網頁版）
+// （LINE 僅供姓名／車次／上班／日夜休查詢；狀態與明細請用網頁版）
 // ============================================================
 
 function loadScheduleSContext() {
@@ -816,7 +768,7 @@ function debugDoPost() {
     '車長姓名 小林',    // 帶標籤詞的姓名查詢
     '11/18 3178',      // 車次反查
     '車次 3178',        // 帶標籤詞的車次反查
-    '11/18 班表',      // 全域班表
+    '11/18 上班',      // 當日上班人員（不含機班）
     '?'                // 教學
   ];
 
@@ -1568,7 +1520,7 @@ function buildScheduleResponse(queryGroups) {
 
       // 針對完全無效的查詢進行阻擋
       if (group.names.length === 0 && group.trains.length === 0 && group.shifts.length === 0 && !group.isWorkingOnly) {
-        finalOutput += `\n(請輸入要查詢的員工姓名、車次、班別或「班表」)\n`;
+        finalOutput += `\n(請輸入要查詢的員工姓名、車次、班別或「上班」)\n`;
         return;
       }
 
@@ -1614,9 +1566,10 @@ function buildScheduleResponse(queryGroups) {
             if (isShiftQuery) pass = group.shifts.some(s => (info.sched.number && info.sched.number.includes(s)) || (info.sched.train && info.sched.train.includes(s)));
             if (pass && isTrainQuery) pass = matchesTrain(info);
 
-            // 剔除休假與例假（跨夜列與機班明休同樣視為放假）
+            // 剔除機班、休假與例假（跨夜列與明休同樣視為放假）
             if (pass && group.isWorkingOnly) {
-              pass = info.sched.train &&
+              pass = staff.group !== '機班' &&
+                info.sched.train &&
                 !isLeaveScheduleName(info.sched.train) &&
                 !String(info.sched.train).includes('明休');
             }
@@ -1625,7 +1578,7 @@ function buildScheduleResponse(queryGroups) {
           });
         });
       }
-      // 查詢路徑 B: 全表掃描 (Full Table Scan - 處理班別、車次、或僅輸入「班表」的全域查詢)
+      // 查詢路徑 B: 全表掃描 (Full Table Scan - 處理班別、車次、或僅輸入「上班」的全域查詢)
       else if (isShiftQuery || isTrainQuery || group.isWorkingOnly) {
         Object.values(staffMap).flat().forEach(staff => {
           const info = getStaffSchedule(staff, diffDays);
@@ -1641,7 +1594,8 @@ function buildScheduleResponse(queryGroups) {
           if (pass && isTrainQuery) pass = matchesTrain(info);
 
           if (pass && group.isWorkingOnly) {
-            pass = info.sched.train &&
+            pass = staff.group !== '機班' &&
+              info.sched.train &&
               !isLeaveScheduleName(info.sched.train) &&
               !String(info.sched.train).includes('明休');
           }
