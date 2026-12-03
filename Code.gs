@@ -34,6 +34,14 @@ const CONFIG = {
   CROSS_NIGHT_KEYWORD: '跨夜',
   // Schedule_S 各群組的輪值週期；未設定時會自動取該群組最大 Index
   SCHEDULE_S_CYCLE_LENGTH: { A: 47, B: 47, C: 20 },
+  // Schedule 各群組的輪值週期（用於未建立 Schedule_S 的群組，例如機班）；
+  // 未設定時會自動取 Schedule 工作表該群組最大 Index
+  SCHEDULE_CYCLE_LENGTH: { '機班': 79 },
+  // 基準日偏移量（未設定的群組預設 1，即基準日當天 baseIndex=1 對應 Index=1）。
+  // 機班：來源試算表採 MOD(Excel日期序號, 79) - (baseIndex - 1)，
+  // 基準日 2026/07/01 的 Excel 序號為 46204，46204 % 79 = 68，
+  // 因此基準日當天 baseIndex=1（李昆澄）對應 Schedule Index=68。
+  GROUP_BASE_OFFSET: { '機班': 68 },
   // 群組名稱對照（舊名稱 → 新名稱）：讀取試算表時自動轉換，兼容尚未改名的資料
   GROUP_NAME_ALIASES: { '副座': '日管', '助理': '日內' },
   // 採「遞增循環」的群組（其餘群組為遞減循環）
@@ -119,9 +127,9 @@ function handleLineWebhook_(payload) {
 function buildReplyText_(rawMessage) {
   let message = toHalfWidth(String(rawMessage || '')).trim();
 
-  // 去掉開頭的標籤詞（例：「車次 132」→「132」、「車長姓名：小林」→「小林」），
-  // 讓「車次 132」「車長姓名 小林」這種寫法和「132」「小林」一樣有效。
-  const LABEL_PREFIX = /^(車長姓名|車長|姓名|車次|班次|查詢)([::\s]+)/;
+  // 去掉開頭的標籤詞（例：「車次 132」→「132」、「車長姓名：小林」→「小林」、「機班 李昆澄」→「李昆澄」），
+  // 讓「車次 132」「車長姓名 小林」「司機員 李昆澄」這種寫法和「132」「小林」「李昆澄」一樣有效。
+  const LABEL_PREFIX = /^(車長姓名|車長|司機員姓名|司機員|司機|機班|姓名|車次|班次|查詢)([::\s]+)/;
   while (true) {
     const stripped = message.replace(LABEL_PREFIX, '');
     if (stripped === message) break;
@@ -165,7 +173,7 @@ function buildReplyText_(rawMessage) {
   }
 
   // 引導詞：單獨出現時忽略，不當成姓名查詢
-  const LABEL_WORDS = ['車長姓名', '車長', '姓名', '車次', '班次', '查詢'];
+  const LABEL_WORDS = ['車長姓名', '車長', '司機員姓名', '司機員', '司機', '機班', '姓名', '車次', '班次', '查詢'];
 
   const queryGroups = [];
   let currentGroup = null;
@@ -660,17 +668,19 @@ function getStaffSlotForDate(ctx, staff, date) {
   const cycleLength = ctx.cycleLengthByGroup[staff.group];
   if (!cycleLength) return null;
   const diffDays = Math.round((date.getTime() - ctx.baseDate.getTime()) / 86400000);
-  const index = getScheduleSIndex(staff.baseIndex, diffDays, cycleLength);
+  const index = getScheduleSIndex(staff.baseIndex, diffDays, cycleLength, staff.group);
   return ctx.scheduleSMap[`${staff.group}_${index}`] || null;
 }
 
 /**
  * 與既有車長輪值方向一致：人員的 Index 每天 +1，因此 baseIndex 對應的 Index 每天遞減。
+ * 支援 CONFIG.GROUP_BASE_OFFSET（未設定群組預設為 1，機班為 68）。
  * 若實務上是反向輪值，將此行改為：
  * const raw = (baseIndex - 1 + diffDays) % cycleLength;
  */
-function getScheduleSIndex(baseIndex, diffDays, cycleLength) {
-  const raw = (1 - baseIndex + diffDays) % cycleLength;
+function getScheduleSIndex(baseIndex, diffDays, cycleLength, group) {
+  const baseOffset = (group && CONFIG.GROUP_BASE_OFFSET && CONFIG.GROUP_BASE_OFFSET[group]) || 1;
+  const raw = (baseOffset - baseIndex + diffDays) % cycleLength;
   return ((raw % cycleLength) + cycleLength) % cycleLength + 1;
 }
 
@@ -685,11 +695,12 @@ function parseShiftNumber(number) {
 
 /**
  * 精準數字邊界匹配 (隔離子字串干涉)：
- * 查詢 125 不會命中 1256，但會命中 125A / 125便 等非數字接續的車次。
+ * 查詢 125 不會命中 1256，但會命中 125A / 125便 等非數字接續的車次（不分大小寫）。
  */
 function isPreciseMatch(text, keyword) {
   if (!text) return false;
-  const regex = new RegExp(`(^|[^0-9])${keyword}([^0-9]|$)`);
+  const escaped = String(keyword).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(^|[^0-9])${escaped}([^0-9]|$)`, 'i');
   return regex.test(String(text));
 }
 
@@ -1375,7 +1386,7 @@ function getStaffWorkScheduleRow(ctx, staff, date) {
   const cycleLength = ctx.cycleLengthByGroup[staff.group];
   if (!cycleLength) return null;
   const diffDays = Math.round((date.getTime() - ctx.baseDate.getTime()) / 86400000);
-  const index = getScheduleSIndex(staff.baseIndex, diffDays, cycleLength);
+  const index = getScheduleSIndex(staff.baseIndex, diffDays, cycleLength, staff.group);
   return ctx.workScheduleMap[`${staff.group}_${index}`] || null;
 }
 
@@ -1426,7 +1437,7 @@ function getStaffScheduleIndexForDetail(ctx, staff, date) {
   const diffDays = Math.round((date.getTime() - ctx.baseDate.getTime()) / 86400000);
   const cycleLength = ctx.cycleLengthByGroup[staff.group];
   if (!cycleLength) return null;
-  return getScheduleSIndex(staff.baseIndex, diffDays, cycleLength);
+  return getScheduleSIndex(staff.baseIndex, diffDays, cycleLength, staff.group);
 }
 
 function getStaffWorkScheduleRowForDetail(ctx, staff, date) {
@@ -1489,33 +1500,46 @@ function buildScheduleResponse(queryGroups) {
   }
 
   const scheduleMap = {};
+  const scheduleCycleLengthByGroup = {};
   for (let i = 1; i < scheduleData.length; i++) {
-    const key = `${normalizeGroupName(scheduleData[i][0])}_${scheduleData[i][1]}`;
+    const group = normalizeGroupName(scheduleData[i][0]);
+    const rawIdx = String(scheduleData[i][1] || '').trim();
+    if (!group || !rawIdx) continue;
+    const idxNum = parseInt(rawIdx, 10);
+    const keyIndex = isNaN(idxNum) ? rawIdx : idxNum;
+    const key = `${group}_${keyIndex}`;
     scheduleMap[key] = {
       number: scheduleData[i][2],
       train: scheduleData[i][3],
       on: scheduleData[i][4],
       off: scheduleData[i][5]
     };
+    if (!isNaN(idxNum) && idxNum > (scheduleCycleLengthByGroup[group] || 0)) {
+      scheduleCycleLengthByGroup[group] = idxNum;
+    }
   }
 
   // 閉包工具：取得指定員工在 diffDays 天後的輪值 Index
-  // (Strategy Pattern 處理正逆向循環；週期優先採用 Schedule_S 設定，與網頁版一致)
+  // (Strategy Pattern 處理正逆向循環；週期優先採用 Schedule_S／CONFIG 設定，無 Schedule_S 的群組如機班則取 Schedule 最大 Index)
   const getStaffScheduleIndex = (staffObj, diffDays) => {
     const ctxCycle = (scheduleSCtx && scheduleSCtx.cycleLengthByGroup[staffObj.group]) || 0;
+    const configuredCycle = (CONFIG.SCHEDULE_S_CYCLE_LENGTH || {})[staffObj.group] ||
+      (CONFIG.SCHEDULE_CYCLE_LENGTH || {})[staffObj.group] || 0;
+    const schedCycle = scheduleCycleLengthByGroup[staffObj.group] || 0;
 
     let targetIndex;
     // 判斷是否為遞增循環群組 (日管、日內)
     if ((CONFIG.INCREMENT_GROUPS || []).includes(staffObj.group)) {
-      const cycleLength = ctxCycle || 3;
+      const cycleLength = ctxCycle || configuredCycle || schedCycle || 3;
       // 遞增公式：baseIndex 隨日期推進向上累加
       const rawIndex = (staffObj.baseIndex - 1) + diffDays;
       targetIndex = ((rawIndex % cycleLength + cycleLength) % cycleLength) + 1;
     } else {
-      const cycleLength = ctxCycle || (staffObj.group === 'C' ? 20 : 47);
-      // 遞減公式：車長等常規群組
-      const rawIndex = 1 - (staffObj.baseIndex - 1) + diffDays;
-      targetIndex = ((rawIndex - 1) % cycleLength + cycleLength) % cycleLength + 1;
+      const cycleLength = ctxCycle || configuredCycle || schedCycle || (staffObj.group === 'C' ? 20 : 47);
+      const baseOffset = (CONFIG.GROUP_BASE_OFFSET && CONFIG.GROUP_BASE_OFFSET[staffObj.group]) || 1;
+      // 遞減公式：車長／機班等常規群組（baseOffset=1 時等價於原本 1 - baseIndex + diffDays）
+      const rawIndex = baseOffset - staffObj.baseIndex + diffDays;
+      targetIndex = ((rawIndex % cycleLength) + cycleLength) % cycleLength + 1;
     }
 
     return targetIndex;
@@ -1590,9 +1614,11 @@ function buildScheduleResponse(queryGroups) {
             if (isShiftQuery) pass = group.shifts.some(s => (info.sched.number && info.sched.number.includes(s)) || (info.sched.train && info.sched.train.includes(s)));
             if (pass && isTrainQuery) pass = matchesTrain(info);
 
-            // 剔除休假與例假（跨夜列同樣視為放假）
+            // 剔除休假與例假（跨夜列與機班明休同樣視為放假）
             if (pass && group.isWorkingOnly) {
-              pass = info.sched.train && !isLeaveScheduleName(info.sched.train);
+              pass = info.sched.train &&
+                !isLeaveScheduleName(info.sched.train) &&
+                !String(info.sched.train).includes('明休');
             }
 
             if (pass) collectSchedule(staff, info);
@@ -1615,7 +1641,9 @@ function buildScheduleResponse(queryGroups) {
           if (pass && isTrainQuery) pass = matchesTrain(info);
 
           if (pass && group.isWorkingOnly) {
-            pass = info.sched.train && !isLeaveScheduleName(info.sched.train);
+            pass = info.sched.train &&
+              !isLeaveScheduleName(info.sched.train) &&
+              !String(info.sched.train).includes('明休');
           }
 
           if (pass) collectSchedule(staff, info);
