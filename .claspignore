@@ -5,6 +5,8 @@ test
 test/**
 docs
 docs/**
+tools
+tools/**
 *.ps1
 *.md
 *.png
