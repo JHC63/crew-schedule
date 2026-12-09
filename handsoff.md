@@ -424,3 +424,88 @@ baseline 留檔：`test/results-baseline.txt`、`%TEMP%\opencode\run-api-baselin
 **結果**：run.js 48 題、run-api.js 24/24、UI **68/68**、run-affected.js 126/126、run-affected-page.js 64/64；組出的預覽頁 DOM 無任何圖表殘留（hchart/vchart/gantt/chain-leg 皆無）。
 
 **歷史**：圖表功能的三個版本（384c967 橫式、e415650 垂直、31b916e 水平滑動）保留在 git 歷史，日後若要重做可參考。
+
+---
+
+## 13. 2026/12/07–12/09：受影響列車（`docs/affected.html`）v2 精進（270 修正 ＋ Stage 1–4 全部完成；待確認後 commit／push）
+
+### 13.1 目前工作目錄與 Git 狀態
+
+- **基準 HEAD**：`d8f0a31`（`Code.gs：移除診斷／檢查、重寫教學含機班、「班表」改「上班」並排除機班`）
+- **尚未 commit／push 的 6 個修改檔**（均已確認為 UTF-8 無 BOM）：
+  - `docs/affected-core.js`
+  - `docs/affected.css`
+  - `docs/affected.html`
+  - `docs/affected.js`
+  - `test/run-affected.js`
+  - `test/run-affected-page.js`
+- **後端 `.gs` 完全未更動**（10 個凍結 `apiCall` action 零變更，無需 `clasp push`）。
+- 若要 commit 本輪成果，請務必將訊息寫入 UTF-8 無 BOM 檔案後用 `git commit -F <file>`（避開 PowerShell 5.1 編碼問題）。
+- 完整設計提案另存於對話 artifact：`C:\Users\User\.gemini\antigravity\brain\7185052e-3d45-435c-b406-e53a5691c679\affected_v2_proposal.md`。
+
+### 13.2 使用者拍板的 v2 範圍與業務規則（新對話務必沿用）
+
+- **總體方向**：將使用者 4 大需求（班表系統整合、停駛/折返、車長拖曳調度、TDX 即時連線）與營運構想 **#1、#2、#3、#7** 整合，拆為 **4 個純前端階段**（由改動最小到最大依序推進，不改 GAS 後端）。
+- **嚴守之業務與文案規則**：
+  1. **`日管` / `日內`（含舊稱 `副座` / `助理`）屬內勤人員，嚴禁列入待機或可調派名單**；亦排除 `機班`。
+  2. 班名含 `預備` / `待命` / `待機` 一律統一命名為 **`待機`**，且支援主管**手動新增／刪除**待機人員。
+  3. **TDX 目前無金鑰** → 走**訪客模式（Guest Mode）**瀏覽器直連，預留 `CFG.TDX_PROXY_ACTION` 供日後接 GAS 代理。
+  4. **文案鐵則**：介面一律用「乘務區段」（絕不用「腿」）、用「緩衝時間」（不用「接駁」）、用「待機」（不用「預備/待命」）。
+  5. **介面風格**：延續使用者拍板之降噪原則（主畫面只凸顯異常與關鍵動作，次要設定與詳細資訊收進抽屜或彈窗，絕不製造假紅警示）。
+
+### 13.3 本輪已完成項目（✅ 已驗收通過）
+
+#### A. 車次 270（嘉義→花蓮）跨東部幹線方向與插值 Bug 修正
+- **根因**：TDX 西部幹線站碼由北往南遞增（`0900` 基隆 → `0930` 七堵 → `4080` 嘉義 → `5120` 枋寮），東部 `7xxx` 由花蓮（`7000`）遞增至暖暖（`7390`）並於 `0920` 八堵銜接。原單軸 `pos` 排序把 `7xxx` 排在枋寮之後，造成 `七堵(3) → 頭城(144)` 跨線時 `interpolateAt` 誤掃南台灣車站判為南下（`south=true`），`legSouth` 亦誤把 `嘉義→花蓮` 判成逆向。
+- **修正**：`docs/affected-core.js` 新增北迴銜接與展開邏輯（`isEast7Station`、`isWestCorridorStation`、`isNorthJunctionHop`、`hasNorthJunction`、`hasSouthLinkOnly`、`northUnwrapPos`、`isBetweenNorthJunction`、`segmentSouth`）並修正 `interpolateAt`、`passInfo`、`traverseSection`、`classifyRider`；`docs/affected.js` 的 `legSouth` 改呼 `CORE.segmentSouth`。
+- **實測**：對真實 `docs/data/timetable.json` 西部 131×131 站對驗證，270 誤判南下由 **4,704 筆 → 0 筆**，`segmentSouth('4080', '7000') === false`（順向北上）。
+
+#### B. Stage 1：TDX 訪客即時同步 ＋ 雙軌鎖定 ＋ `#7` 外部跨區入站風險 ＋ `即時異常` 模式
+- **TDX CORS 實測通過**：瀏覽器直連 `https://tdx.transportdata.tw/api/basic/v3/Rail/TRA/TrainLiveBoard?%24format=JSON` 回 `HTTP 200` 且帶 `Access-Control-Allow-Origin: *`。訪客額度約 20 次/日/IP → 預設手動觸發同步、顯示當日呼叫次數與 `429` 優雅提示，並保留定時同步設定（存於彈窗）。
+- **雙軌鎖定**：TDX 自動帶入標記 `📡 TDX`，主管手動改過誤點則鎖定為 `🔒 手動`，後續 TDX 同步不覆蓋手動值（可一鍵解鎖）。
+- **`#7` 外部跨區入站風險**（`scanExternalInboundRisks`）：主動掃描非本次事故區間內、但 TDX 已誤點且會撞進受影響接力鏈的外部車次，於頂部告警列提示。
+- **第 3 查詢模式 `即時異常`**：不指定事故站／區間，直接列出目前 TDX 即時誤點車次與受影響接力鏈（含 `formatDispatchReport` `mode: 'live'`）。
+
+#### C. 介面降噪與視覺層級重整（使用者確認「OK」）
+- **雙欄精簡**：保留精簡雙欄式，右側顯示全部接力鏈，但**正常（`sev-ok`）接力鏈折疊為極淡單行純文字**（移除卡片框、左側色條與 `.chain-meter`）。
+- **查詢表單自動收合**：查詢完成後 `#formCard` 自動折疊為單行可點開的 `#formSummaryBar`（附 `#btnCopyReportHead` 快速複製回報）。
+- **資訊層級**：頂部 TDX 簡化為單一膠囊 `[● 同步 TDX | 設定 ▾]`；KPI 改為左側 `趕不上`／`緩衝不足` 主視覺、右側淡化總車次／車長數；移除正常列假紅 `.badge.hot`（改 `.status-quiet`，若已有紅／橘緊急衝擊則隱藏前綴）；單列 `+5/+10/+15/+30` 快捷鍵預設隱藏，僅 focus `.delay-wrap` 浮出；批次延誤收進 `批次延誤 ▾` 彈窗並按需顯示 `清除延誤`；`#warnBox` 移除工程路徑字眼 `tools/timetable-overrides.json`。
+
+#### D. Stage 2：全日班表抽屜 ＋ 跨日隔日首班 ＋ `#1` 在途／待發可攔與通知勾選 ＋ `待機`／空檔人力池
+- **資料抓取與快取**：`loadCrewSegments` 改以同一 `staffSchedule` 批次查 `[today, tomorrow]` ＋ 平行 1 次 `allSchedules`，保留 `report`/`train`/`rest`/`post`/`overnight` 類型；加入 10 分鐘 `sessionStorage` 快取（key: `crew-schedule:affected-crew-cache:v1`，`mock://local` 略過）與 `重新載入班表` 鈕。
+- **核心純函式（`docs/affected-core.js`）**：`isExcludedDispatchGroup`、`isStandbyLabel`、`extractAutoStandby`、`findAvailableCrew`、`classifyDutyPhase`、`buildFullDayTimeline`。
+- **滑出抽屜**：
+  - `#crewDrawer`：點擊任一車長姓名開啟，呈現該員當日完整多跳乘務時間軸＋**隔日首班車預覽**。
+  - `#resourceDrawer`：依站別篩選可調派人力（自動抓取 `待機` 人員且嚴格排除 `日管`/`日內`/`副座`/`助理`/`機班`、班中空檔 `rest` 人員、以及每日 `localStorage` 持久化的手動新增／移除 `待機` 人員）。
+- **`#1` 在途／待發可攔與通知勾選**：標示列車／車長為 `在途` 或 `待發可攔`；每筆附 `☐ 未通知` ↔ `☑ 已通知 HH:MM` 切換與 `未通知` 篩選膠囊。
+- **踩坑備忘**：`notifyKey` 不可含 `\u0000`（NUL）塞入 HTML `data-notify-key`（HTML5 parser 會轉成 U+FFFD），已改用 `'||'` 分隔。
+
+#### E. Stage 3：處置模擬（`#2` ETR 階梯推演 ＋ 停駛／折返 ＋ `#3` 南北分拆特開 ＋ 滯留站與 `🔴 人車異地`）
+- **核心純函式（`docs/affected-core.js`）**：`estimateStationTime`、`computeEtrDelays`、`findTurnbackSource`、`computeTurnbackPlan`、`evaluateRiderDisposition`、`summarizeDisposition`，並升級 `buildChain`、`buildFullDayTimeline`、`formatDispatchReport` 完整支援 `locmismatch`（`🔴 人車異地`）、`nextcancelled`、`exempted_ok` 與處置摘要。
+- **`#2` ETR 搶通階梯推演**：收於操作列 `搶通推演 ▾` 彈窗（`#etrPop`），輸入預計搶通時間 (24H) 與放行間隔（預設 8 分、快捷 `5/8/10` 分、支援單線輪流／雙線分向），跳過全停／折返車次、尊重 `🔒 手動鎖定`，延誤來源標籤優先序 `🔒 手動` ＞ `⏱ ETR` ＞ `📡 TDX`。
+- **單車處置抽屜 `#dispDrawer`**：支援 `正常開行`、`全停／區間截短（行駛至站止或改由站始發）`、`折返改開回頭車（去回成對連動、計算整備與預估發車時間並顯示就地改開提示）`、`#3 南北分拆特開（獨立實體計算，特開側準點 +0 絕不誤判趕不上，含跨分拆站截斷）`；均持久化於當日 `localStorage`。
+- **滯留站與 `🔴 人車異地`**：主表、影響鏈、KPI（`含人車異地 N`）、全天勤務抽屜 `#crewDrawer`、CSV 匯出與 LINE 複製通報全數連動。
+
+#### F. Stage 4：車長調度工作台 ＋ 雙帳連動「漏派防呆四道防線」＋ LINE 派令複製
+- **核心純函式（`docs/affected-core.js`）**：`makeStaffKey`、`makeSegId`、`computeDispatchLedger`（雙帳守恆引擎：帳 A `🚨 車次漏派帳` 檢核三條件＋折返重錨段＋分拆獨立側；帳 B `🟡 車長滯留／斷鏈帳` 多跳後續班表重算含全停後第 3 趟歸隊）、`rankDispatchCandidates`（優先序：①同站折返／停駛滯留車長 → ②同站 `待機` 人員 → ③同站班中空檔 `rest` 人員，嚴格排除 `日管`/`日內`/`副座`/`助理`/`機班`）、`formatDispatchOrder`。
+- **車長調度工作台 `#workbenchModal`**：支援 **HTML5 拖曳＋點擊** 雙模式，涵蓋單段代打（`cover`）、兩人後續互換（`swap_tail`）、折返改開回頭車（`turnback_assign`）、復原（Undo）與單筆撤銷，並持久化於當日 `localStorage`。
+- **四道漏派防線**：① 每次處置／延誤／拖曳即時重算雙帳；② 頂部常駐 `#ledgerStrip` 顯示 `🚨 漏派 N 趟`／`🟡 滯留／斷鏈 M 人` 膠囊與頂部 `#btnWorkbench` 計數；③ 拉走某車長導致原本班表開天窗時立即顯示 `#wbDominoAlert` 骨牌提醒；④ 按下 `複製調度派令` 前執行總檢核，仍有未補派缺口時彈出 `#auditModal` 攔截確認視窗（可返回工作台補齊或主管確認強制複製）。
+- **`#1` 通知連動**：凡班表經調度異動的車長，自動重設為 `☐ 未通知` 並於 LINE 派令末段列出待聯繫名單。
+
+### 13.4 本輪最新測試結果（全數通過）
+
+```powershell
+Set-Location 'c:\Users\User\Documents\預設專案'
+node test\run-affected.js        # 236 / 236 PASS（含 Case 28 Train 270、Case 29 Stage 1、Case 30 Stage 2、Case 31 Stage 3、Case 32 Stage 4）
+node test\run-affected-page.js   # 135 / 135 PASS（Headless Chrome，含 S77–S117）
+node test\run-api.js             #  24 / 24  PASS（後端未動）
+```
+
+> 備忘：Chrome `--screenshot` 在此環境無輸出檔，視覺與 DOM 驗證請以 `test\run-affected-page.js`（`--dump-dom`）與 CSS/DOM 檢查為主。
+
+---
+
+### 13.5 交付收尾（Stage 1–4 全數完成）
+
+- ✅ Stage 1–4 與 270 跨線修正皆已完成並通過全套自動化測試；後端 `.gs` 零改動，無需 `clasp push`。
+- ⏳ 待使用者確認後執行 `git commit -F <utf8-msg-file>` 並 `git push origin main` 部署至 GitHub Pages。

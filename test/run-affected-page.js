@@ -29,7 +29,9 @@ const STATIONS = [
   { id: '3360', name: '彰化', pos: 2, inStationTable: true },
   { id: '3410', name: '員林', pos: 3, inStationTable: true },
   { id: '4080', name: '嘉義', pos: 4, inStationTable: true },
-  { id: '4400', name: '高雄', pos: 5, inStationTable: true }
+  { id: '4400', name: '高雄', pos: 5, inStationTable: true },
+  { id: '7000', name: '花蓮', pos: 6, inStationTable: false },
+  { id: '7230', name: '頭城', pos: 7, inStationTable: false }
 ];
 function stopsMin(arr) { return arr; }
 // 車次（分鐘數在頁面內依「今天」轉 ms；這裡直接存分鐘）
@@ -85,7 +87,11 @@ const TRAINS = [
   // 191 逆向（時段外）：彰化 07:55 → 嘉義 08:43（測純便乘）
   { no: '191', type: '自強', typeCode: '11', headsign: '往嘉義', extraTrain: false,
     serviceDay: { mon: 1, tue: 1, wed: 1, thu: 1, fri: 1, sat: 1, sun: 1, holiday: 1 }, note: '',
-    stops: [['3360', 475, 475], ['4080', 523, 523]] }
+    stops: [['3360', 475, 475], ['4080', 523, 523]] },
+  // 270 順向跨東線（時段外）：嘉義 05:52 → 彰化 07:03/07:05 → 台北 09:59 → 頭城 11:14 → 花蓮 12:53
+  { no: '270', type: '自強', typeCode: '3', headsign: '往花蓮', extraTrain: false,
+    serviceDay: { mon: 1, tue: 1, wed: 1, thu: 1, fri: 1, sat: 1, sun: 1, holiday: 1 }, note: '',
+    stops: [['4080', 352, 352], ['3360', 423, 425], ['1000', 596, 599], ['7230', 674, 676], ['7000', 773, 773]] }
 ];
 // 車長值乘（name 虛構；title 為班表原始車次字串）
 const CREW = [
@@ -144,6 +150,9 @@ const CREW = [
   { name: '阿傑', group: 'A', label: '007-2', segs: [
     { title: '191便', station: '彰化', toStation: '嘉義', dep: 475, arr: 523 },
     { title: '125', station: '嘉義', toStation: '彰化', dep: 560, arr: 620 }
+  ] },
+  { name: '阿欣', group: 'A', label: '007-3', segs: [
+    { title: '270', station: '嘉義', toStation: '花蓮', dep: 352, arr: 773 }
   ] }
 ];
 const STAFF = CREW.map(function (c) { return { name: c.name, group: c.group }; });
@@ -185,7 +194,17 @@ window.onerror = function (msg, src, line) {
   }
   function todayStartMs() { return new Date(taipeiTodayIso() + 'T00:00:00+08:00').getTime(); }
   function resp(obj) { return new Response(JSON.stringify(obj), { status: 200, headers: { 'Content-Type': 'text/plain' } }); }
+  window.__TDX_PAYLOAD__ = {
+    UpdateTime: '2026-12-07T14:25:10+08:00',
+    SrcUpdateTime: '2026-12-07T14:25:00+08:00',
+    TrainLiveBoards: []
+  };
   window.fetch = function (url, opts) {
+    if (/TrainLiveBoard/.test(String(url))) {
+      return new Promise(function (r) {
+        setTimeout(function () { r(resp(window.__TDX_PAYLOAD__)); }, 5);
+      });
+    }
     if (/timetable\\.json/.test(String(url))) {
       // timetable 由測試頁內嵌（見下方 __TT__），攔下來不走網路
       return Promise.resolve(resp(window.__TT__ENVELOPE__));
@@ -202,33 +221,67 @@ window.onerror = function (msg, src, line) {
         }, 5);
       });
     }
+    if (body.action === 'allSchedules') {
+      return Promise.resolve(resp({ ok: true, data: {
+        date: taipeiTodayIso(), weekday: '三', count: 2,
+        schedules: [
+          { group: 'A', index: 40, number: '預備1', train: '預備班', on: '08:00', off: '20:00', onMin: 480, offMin: 1200, staff: { name: '阿備', group: 'A' } },
+          { group: '日管', index: 1, number: '日管1', train: '待命內勤', on: '08:00', off: '17:00', onMin: 480, offMin: 1020, staff: { name: '王內勤', group: '日管' } }
+        ]
+      } }));
+    }
     if (body.action === 'staffSchedule') {
       var names = (body.payload && body.payload.names) || [];
-      var staffs = [];
+      var reqDates = (body.payload && body.payload.dates) || [taipeiTodayIso()];
+      var staffsToday = [];
+      var staffsTmr = [];
       names.forEach(function (n) {
         var c = window.__FIX__.crew.find(function (x) { return x.name === n; });
         if (!c) return;
-        staffs.push({
+        var t0 = todayStartMs();
+        var segs = c.segs.map(function (s) {
+          return {
+            kind: 'train', title: s.title, subtitle: s.station + ' → ' + s.toStation,
+            station: s.station, toStation: s.toStation,
+            startMs: t0 + s.dep * 60000, endMs: t0 + s.arr * 60000,
+            start: '', end: '', endDayOffset: s.arr >= 1440 ? 1 : 0
+          };
+        });
+        if (c.name === '小林') {
+          segs.unshift({ kind: 'report', title: '報到', subtitle: '彰化', station: '彰化', startMs: t0 + 810 * 60000, endMs: t0 + 840 * 60000, start: '13:30', end: '14:00', endDayOffset: 0, note: '' });
+          segs.push({ kind: 'rest', title: '非值乘', subtitle: '彰化', station: '彰化', startMs: t0 + 720 * 60000, endMs: t0 + 835 * 60000, start: '12:00', end: '13:55', endDayOffset: 0, note: '下一班 301' });
+          segs.sort(function (a, b) { return a.startMs - b.startMs; });
+        }
+        staffsToday.push({
           staff: { name: c.name, group: c.group },
           label: c.label, kind: 'work', workName: '',
-          segments: c.segs.map(function (s) {
-            var t0 = todayStartMs();
-            return {
-              kind: 'train', title: s.title, subtitle: s.station + ' → ' + s.toStation,
-              station: s.station, toStation: s.toStation,
-              startMs: t0 + s.dep * 60000, endMs: t0 + s.arr * 60000,
-              start: '', end: '', endDayOffset: s.arr >= 1440 ? 1 : 0
-            };
-          })
+          summary: c.segs.length ? (Math.floor(c.segs[0].dep / 60) + ':00') : '',
+          segments: segs
         });
+        if (c.name === '小林') {
+          staffsTmr.push({
+            staff: { name: c.name, group: c.group },
+            label: '067-2', kind: 'work', workName: '',
+            segments: [{
+              kind: 'train', title: '102', subtitle: '斗六 → 彰化',
+              station: '斗六', toStation: '彰化',
+              startMs: t0 + (1440 + 297) * 60000, endMs: t0 + (1440 + 338) * 60000,
+              start: '04:57', end: '05:38', endDayOffset: 0
+            }]
+          });
+        }
       });
+      var daysOut = [{ date: reqDates[0] || taipeiTodayIso(), weekday: '三', staffs: staffsToday }];
+      if (reqDates.length > 1) {
+        daysOut.push({ date: reqDates[1], weekday: '四', staffs: staffsTmr });
+      }
       return new Promise(function (r) {
         setTimeout(function () {
           r(resp({ ok: true, data: {
             mode: 'detail',
-            days: [{ date: taipeiTodayIso(), weekday: '三', staffs: staffs }],
+            days: daysOut,
             missing: [],
-            staffs: staffs.map(function (s) { return { name: s.staff.name, group: s.staff.group }; })
+            staffs: staffsToday.map(function (s) { return { name: s.staff.name, group: s.staff.group }; })
           } }));
         }, 8);
       });
@@ -648,20 +701,25 @@ const selftestScript = `<script>
       T('S69 一鍵全+30 同步套用到 301 與 303',
         findRow('301').querySelector('.delay-input').value === '30' &&
         findRow('303').querySelector('.delay-input').value === '30');
-      // 5. 條件區收合／展開
-      q('#btnToggleForm').click();
-      T('S70 收合條件後顯示單行條件摘要條',
+      // 5. 查詢後自動收合為單行條件摘要條，點選摘要條或按鈕可展開
+      T('S70 查詢後自動收合並顯示單行條件摘要條',
         q('#formCard').classList.contains('collapsed') &&
         q('#formSummaryBar').hidden === false &&
         q('#formSummaryBar').textContent.indexOf('彰化 ↔ 嘉義') >= 0);
-      q('#btnToggleForm').click();
-      T('S71 展開條件後還原', !q('#formCard').classList.contains('collapsed') && q('#formSummaryBar').hidden === true);
+      q('#formSummaryBar').click();
+      T('S71 點選單行條件條展開修改表單', !q('#formCard').classList.contains('collapsed') && q('#formSummaryBar').hidden === true);
       // 6. 雙欄／上下版面切換
       q('#btnLayout').click();
       T('S72 版面切換至上下單欄', q('#workspace').classList.contains('stacked'));
       q('#btnLayout').click();
       T('S73 版面切回雙欄並列', !q('#workspace').classList.contains('stacked'));
       q('#btnClearDelays').click();
+      T('S87 降噪檢核：零延誤時左表無假紅底徽章、正常影響鏈改單行無緩衝條',
+        document.querySelectorAll('#trainBody .c-status .badge.hot').length === 0 &&
+        document.querySelectorAll('.chain-block.sev-ok .chain-meter').length === 0 &&
+        document.querySelectorAll('.chain-block.sev-ok .chain-compact-line').length > 0);
+      T('S88 降噪檢核：表格延誤快捷鍵預設隱藏不攤開按鈕海',
+        window.getComputedStyle(findRow('301').querySelector('.quick')).display === 'none');
       // 7. 指定車次接力軸＋表格延誤同步上方輸入框（Bug 1 回歸測試）
       setMode('train');
       setVal('#trainNo', '114');
@@ -683,6 +741,401 @@ const selftestScript = `<script>
       T('S76 2274 接力軸顯示 1 值乘段＋1 便乘膠囊',
         document.querySelectorAll('#trainSummary .relay-seg').length === 1 &&
         document.querySelectorAll('#trainSummary .relay-dh-pill').length === 1);
+      setVal('#trainNo', '270');
+      setVal('#trainDelay', '0');
+      q('#btnQuery').click();
+    });
+    step('車次 270（嘉義→花蓮）順向判定與跨線不誤篩驗證', function () {
+      var sum270 = (q('#trainSummary').textContent || '');
+      var row270 = findRow('270');
+      T('S77 指定車次 270（嘉義→花蓮）摘要與乘務列皆判定為順向（非逆向）',
+        sum270.indexOf('順向') >= 0 && sum270.indexOf('逆向') < 0 &&
+        !!row270 && row270.textContent.indexOf('順向') >= 0, sum270);
+      setMode('section');
+      comboPick('#fromStation', '彰化');
+      comboPick('#toStation', '高雄');
+      setVal('#timeFrom', '07:00');
+      setVal('#timeTo', '11:30');
+      q('#btnQuery').click();
+    });
+    step('彰化→高雄 07:00–11:30 不誤篩入 270（嘉義→花蓮）', function () {
+      T('S78 彰化→高雄查詢不誤把北上跨東線 270 當逆向篩入', !findRow('270'));
+      // 切回彰化→嘉義 14:00–16:00 準備測試 Stage 1 TDX 即時同步
+      comboPick('#fromStation', '彰化');
+      comboPick('#toStation', '嘉義');
+      setVal('#timeFrom', '14:00');
+      setVal('#timeTo', '16:00');
+      q('#btnQuery').click();
+    });
+    step('Stage 1：啟動第一次 TDX 訪客同步（含外段 114 誤點傳入）', function () {
+      q('#btnClearDelays').click();
+      window.__TDX_PAYLOAD__ = {
+        UpdateTime: '2026-12-07T14:25:10+08:00',
+        SrcUpdateTime: '2026-12-07T14:25:00+08:00',
+        TrainLiveBoards: [
+          { TrainNo: '301', StationID: '3410', StationName: { Zh_tw: '員林' }, TrainStationStatus: 1, DelayTime: 16, UpdateTime: '2026-12-07T14:24:50+08:00' },
+          { TrainNo: '114', StationID: '4400', StationName: { Zh_tw: '高雄' }, TrainStationStatus: 1, DelayTime: 20, UpdateTime: '2026-12-07T14:24:55+08:00' }
+        ]
+      };
+      q('#btnTdxSync').click();
+    });
+    step('驗證第一次 TDX 同步結果與 #7 外段誤點傳入預警', function () {
+      var r301 = findRow('301');
+      var metaTxt = (q('#tdxMeta').textContent || '');
+      var inb = q('#inboundAlertBox');
+      T('S79 TDX 同步狀態列更新時間與今日呼叫次數（14:25／今日 1 次）',
+        metaTxt.indexOf('14:25') >= 0 && metaTxt.indexOf('今日 1 次') >= 0, metaTxt);
+      T('S80 301 自動帶入 TDX 誤點 16 分並顯示 📡 TDX 與 📍員林',
+        !!r301 && r301.querySelector('.delay-input').value === '16' &&
+        r301.textContent.indexOf('TDX') >= 0 && r301.textContent.indexOf('員林') >= 0);
+      T('S81 #7 外段預警橫幅自動浮現：偵測畫面外 114（+20分・高雄）導致小葉接 121 趕不上',
+        !!inb && inb.hidden === false &&
+        inb.textContent.indexOf('114') >= 0 && inb.textContent.indexOf('小葉') >= 0 &&
+        inb.textContent.indexOf('121') >= 0 && inb.textContent.indexOf('高雄') >= 0);
+      // 對 102 手動輸入 45 分鎖定，再觸發第二次 TDX 同步（301 惡化為 +22、102 TDX 為 +8）
+      var r102 = findRow('102');
+      var inp102 = r102.querySelector('.delay-input');
+      inp102.value = '45';
+      inp102.dispatchEvent(new Event('change', { bubbles: true }));
+      window.__TDX_PAYLOAD__ = {
+        UpdateTime: '2026-12-07T14:30:10+08:00',
+        SrcUpdateTime: '2026-12-07T14:30:00+08:00',
+        TrainLiveBoards: [
+          { TrainNo: '301', StationID: '4080', StationName: { Zh_tw: '嘉義' }, TrainStationStatus: 0, DelayTime: 22, UpdateTime: '2026-12-07T14:29:50+08:00' },
+          { TrainNo: '102', StationID: '4080', StationName: { Zh_tw: '嘉義' }, TrainStationStatus: 1, DelayTime: 8, UpdateTime: '2026-12-07T14:29:52+08:00' },
+          { TrainNo: '114', StationID: '4080', StationName: { Zh_tw: '嘉義' }, TrainStationStatus: 1, DelayTime: 20, UpdateTime: '2026-12-07T14:29:55+08:00' }
+        ]
+      };
+      q('#btnTdxSync').click();
+    });
+    step('驗證第二次 TDX 同步：手動鎖定防覆蓋、趨勢箭頭與一鍵解鎖跟隨 TDX', function () {
+      var r301 = findRow('301');
+      var r102 = findRow('102');
+      T('S82 未鎖定 301 更新為 22 分並顯示惡化趨勢 ↑+6',
+        r301.querySelector('.delay-input').value === '22' && r301.textContent.indexOf('↑+6') >= 0);
+      T('S83 手動鎖定 102 維持 45 分不被 TDX 洗掉，且並排顯示 🔒 手動 與 TDX +8',
+        r102.querySelector('.delay-input').value === '45' &&
+        r102.textContent.indexOf('手動') >= 0 && r102.textContent.indexOf('TDX +8') >= 0);
+      // 點擊「跟隨TDX」解除手動鎖定
+      r102.querySelector('.unlock-btn').click();
+      var r102After = findRow('102');
+      T('S84 點擊跟隨TDX後 102 解鎖恢復為 TDX 即時值 8 分',
+        r102After.querySelector('.delay-input').value === '8' && r102After.textContent.indexOf('📡 TDX') >= 0);
+      // 點擊外段預警橫幅「切至即時異常全覽」
+      q('#btnInboundToLive').click();
+    });
+    step('驗證全線即時異常模式（mode=live）與通報複製', function () {
+      T('S85 切至即時異常模式後自動列出全線誤點車次（301/114/102 共 3 車）且隱藏頂部外段重複橫幅',
+        stats().t === '3' && !!findRow('114') && !!findRow('301') && !!findRow('102') &&
+        q('#inboundAlertBox').hidden === true, '實際車次=' + stats().t);
+      q('#btnCopyReport').click();
+      T('S86 即時異常模式複製通報產出【全線即時異常通報】與 TDX 更新時間',
+        window.__LAST_DISPATCH_TEXT__.indexOf('【全線即時異常通報】') >= 0 &&
+        window.__LAST_DISPATCH_TEXT__.indexOf('14:30') >= 0);
+
+      // Stage 2：#1 通知勾選與未通知篩選
+      var notifyBtn = document.querySelector('#chainBox .notify-btn');
+      T('S89 異常影響鏈顯示未通知勾選鈕且未通知篩選計數 > 0',
+        !!notifyBtn && notifyBtn.textContent.indexOf('未通知') >= 0);
+      notifyBtn.click();
+      var notifyBtnAfter = document.querySelector('#chainBox .notify-btn.is-done');
+      T('S90 點選通知鈕轉為已通知狀態',
+        !!notifyBtnAfter && notifyBtnAfter.textContent.indexOf('已通知') >= 0);
+
+      // Stage 2：點擊車長開啟全天勤務抽屜（含報到、多跳車次與隔日首班 102）
+      var xlBtn = document.querySelector('#chainBox [data-crew-name="小林"]');
+      if (xlBtn) xlBtn.click();
+      var cdTxt = (q('#crewDrawer').textContent || '');
+      T('S91 車長全天勤務抽屜顯示小林報到、301/303 與隔日首班 102（04:57 斗六→彰化）',
+        q('#crewDrawer').hidden === false &&
+        cdTxt.indexOf('報到') >= 0 && cdTxt.indexOf('301') >= 0 &&
+        cdTxt.indexOf('102') >= 0 && cdTxt.indexOf('04:57') >= 0, cdTxt);
+      q('#btnCloseCrewDrawer').click();
+
+      // Stage 2：開啟車站可用人力與待機管理抽屜（排除日管王內勤、統一顯示待機、支援手動新增與移除）
+      q('#btnResources').click();
+      setVal('#resStation', '彰化');
+      q('#resStation').dispatchEvent(new Event('input', { bubbles: true }));
+      setVal('#resTime', '13:00');
+      var resTxt = (q('#resourceDrawer').textContent || '');
+      T('S92 可用人力抽屜顯示自動待機阿備（統一命名待機）且嚴格排除日管王內勤',
+        q('#resourceDrawer').hidden === false &&
+        resTxt.indexOf('阿備') >= 0 && resTxt.indexOf('待機') >= 0 &&
+        resTxt.indexOf('王內勤') < 0, resTxt);
+      T('S93 彰化 13:00 偵測中場非值乘車長小林（空檔餘 55 分）',
+        q('#resRestList').textContent.indexOf('小林') >= 0 &&
+        q('#resRestList').textContent.indexOf('55') >= 0, q('#resRestList').textContent);
+
+      // 手動新增一名待機人員並驗證即時出現與移除
+      q('#standbyName').value = '陳機動';
+      q('#standbyStation').value = '彰化';
+      q('#standbyStart').value = '10:00';
+      q('#standbyEnd').value = '18:00';
+      q('#standbyNote').value = '現場待機';
+      q('#btnAddStandby').click();
+      T('S94 手動新增待機人員陳機動後即時出現於待機名單並更新按鈕計數',
+        q('#resStandbyList').textContent.indexOf('陳機動') >= 0 &&
+        q('#btnResources').textContent.indexOf('(2)') >= 0, q('#resStandbyList').textContent);
+      q('#resStandbyList .res-del-btn').click();
+      T('S95 移除手動待機人員後名單立即移除',
+        q('#resStandbyList').textContent.indexOf('陳機動') < 0);
+      q('#btnCloseResDrawer').click();
+
+      // Stage 3 測試前置：切回起訖區間（彰化→嘉義 14:00–16:00）
+      setMode('section');
+      comboPick('#fromStation', '彰化');
+      comboPick('#toStation', '嘉義');
+      setVal('#timeFrom', '14:00');
+      setVal('#timeTo', '16:00');
+      q('#btnQuery').click();
+    });
+    step('Stage 3：#2 ETR 搶通階梯推演（尊重手動鎖定）', function () {
+      q('#btnClearDelays').click();
+      // 先手動鎖定 101 為 25 分，再跑 ETR 15:00 / 間隔 8 分
+      var inp101 = findRow('101').querySelector('.delay-input');
+      inp101.value = '25';
+      inp101.dispatchEvent(new Event('change', { bubbles: true }));
+
+      q('#etrTime').value = '15:00';
+      q('#etrHeadway').value = '8';
+      q('#etrPerDir').checked = false;
+      q('#btnApplyEtr').click();
+
+      var r301 = findRow('301');
+      var r201 = findRow('201');
+      var r101 = findRow('101');
+      var r102 = findRow('102');
+      // 依進入序：301(14:00→+60)、201(~14:05→+63)、101(14:10→保留手動25)、102(14:20→+64)
+      T('S96 #2 ETR 階梯推演套用：301(+60, ETR#1)、201(+63, ETR#2)、102(+64, ETR#4)',
+        r301.querySelector('.delay-input').value === '60' &&
+        r301.textContent.indexOf('ETR #1') >= 0 &&
+        r201.querySelector('.delay-input').value === '63' &&
+        r102.querySelector('.delay-input').value === '64',
+        '301=' + r301.querySelector('.delay-input').value + ' 201=' + r201.querySelector('.delay-input').value + ' 102=' + r102.querySelector('.delay-input').value);
+      T('S97 #2 ETR 尊重手動鎖定：101 維持手動 25 分不被覆蓋',
+        r101.querySelector('.delay-input').value === '25' &&
+        r101.textContent.indexOf('手動') >= 0,
+        '101=' + r101.querySelector('.delay-input').value);
+
+      // 清除延誤後測試全停與 🔴 人車異地
+      q('#btnClearDelays').click();
+      findRow('301').querySelector('.disp-btn').click();
+      q('input[name="dispType"][value="cancel"]').checked = true;
+      q('input[name="dispType"][value="cancel"]').dispatchEvent(new Event('change', { bubbles: true }));
+      q('input[name="dispCancelScope"][value="full"]').checked = true;
+      q('input[name="dispCancelScope"][value="full"]').dispatchEvent(new Event('change', { bubbles: true }));
+      q('#btnSaveDisp').click();
+
+      var r301c = findRow('301');
+      var xlChain = chainBlockText('小林');
+      T('S98 301 全停後顯示 🛑 全停，小林滯留彰化 ≠ 下班 303 嘉義開 → 🔴 人車異地且 KPI 顯示含人車異地 1',
+        r301c.textContent.indexOf('全停') >= 0 &&
+        xlChain.indexOf('人車異地') >= 0 && xlChain.indexOf('滯留彰化') >= 0 &&
+        q('#statMissed').textContent === '1' &&
+        q('#statMissedSub').textContent.indexOf('含人車異地 1') >= 0,
+        'sub=' + q('#statMissedSub').textContent + ' chain=' + xlChain);
+
+      // 開啟小林全天抽屜驗證全停與人車異地同步反映
+      var xlCrewBtn = document.querySelector('#chainBox [data-crew-name="小林"]');
+      if (xlCrewBtn) xlCrewBtn.click();
+      var cdTxt3 = (q('#crewDrawer').textContent || '');
+      T('S99 全天勤務抽屜同步反映 301 免值乘與 🔴 人車異地',
+        q('#crewDrawer').hidden === false &&
+        cdTxt3.indexOf('免值乘') >= 0 && cdTxt3.indexOf('人車異地') >= 0, cdTxt3);
+      q('#btnCloseCrewDrawer').click();
+
+      // 改設 301 於員林折返改開回頭車 102（整備 15 分）
+      findRow('301').querySelector('.disp-btn').click();
+      q('input[name="dispType"][value="turnback"]').checked = true;
+      q('input[name="dispType"][value="turnback"]').dispatchEvent(new Event('change', { bubbles: true }));
+      q('#dispTurnStation').value = '員林';
+      q('#dispReturnTrain').value = '102';
+      q('#dispPrepMin').value = '15';
+      q('#dispTurnStation').dispatchEvent(new Event('input', { bubbles: true }));
+      q('#btnSaveDisp').click();
+
+      var r301tb = findRow('301');
+      var r102tb = findRow('102');
+      var xlChainTb = chainBlockText('小林');
+      T('S100 301 折返員林→102：301 顯示折返徽章、對向 102 自動顯示連動「由301折返」',
+        r301tb.textContent.indexOf('折返·員林→102') >= 0 &&
+        r102tb.textContent.indexOf('由301折返') >= 0,
+        r301tb.querySelector('.disp-btn').textContent + ' / ' + r102tb.querySelector('.disp-btn').textContent);
+      T('S101 折返影響鏈標示滯留員林、🔴 人車異地與「原車滯留車長可就地改開回頭車 102」提示',
+        xlChainTb.indexOf('滯留員林') >= 0 && xlChainTb.indexOf('人車異地') >= 0 &&
+        xlChainTb.indexOf('原車滯留車長可就地改開回頭車102') >= 0, xlChainTb);
+
+      // 清除區間處置，切至指定車次 114 驗證 #3 南北分拆特開
+      q('#btnClearDisps').click();
+      setMode('train');
+      setVal('#trainNo', '114');
+      setVal('#trainDelay', '40');
+      q('#btnQuery').click();
+    });
+    step('Stage 3：#3 指定車次 114 南北分拆特開（北段準點 +0 不誤判）', function () {
+      T('S102 114 延誤 +40 未分拆前 3 位車長全趕不上（statMissed=3）',
+        q('#statMissed').textContent === '3', '實際 ' + q('#statMissed').textContent);
+
+      // 從列車摘要開啟處置抽屜：彰化分拆、北段準點特開 +0、南段照常延誤
+      q('#trainSummary .disp-btn').click();
+      q('input[name="dispType"][value="split"]').checked = true;
+      q('input[name="dispType"][value="split"]').dispatchEvent(new Event('change', { bubbles: true }));
+      q('#dispSplitStation').value = '彰化';
+      q('input[name="dispSpecialSide"][value="north"]').checked = true;
+      q('input[name="dispOtherAction"][value="delay"]').checked = true;
+      q('#dispSplitStation').dispatchEvent(new Event('input', { bubbles: true }));
+      var spPrev = (q('#dispSplitPreview').textContent || '');
+      T('S103 分拆預覽即時區分小周（特開準點 +0）與小葉／小陳（事故側 +40 分）',
+        spPrev.indexOf('小周') >= 0 && spPrev.indexOf('特開準點 +0') >= 0 &&
+        spPrev.indexOf('小葉') >= 0 && spPrev.indexOf('事故側 +40 分') >= 0, spPrev);
+      q('#btnSaveDisp').click();
+
+      var xzBlock = document.querySelector('.chain-block[data-name="小周"]');
+      T('S104 114 彰化北段特開套用後：趕不上由 3 降至 2，小周（彰化→臺中）轉為 sev-ok 特開 +0 正常不誤判',
+        q('#statMissed').textContent === '2' &&
+        !!xzBlock && xzBlock.classList.contains('sev-ok') &&
+        xzBlock.textContent.indexOf('北段特開') >= 0 && xzBlock.textContent.indexOf('特開 +0') >= 0,
+        'missed=' + q('#statMissed').textContent + ' xz=' + (xzBlock ? xzBlock.className + ' ' + xzBlock.textContent : 'null'));
+
+      q('#btnCopyReport').click();
+      T('S105 複製通報含處置摘要「114 分拆·彰化北段特開」',
+        typeof window.__LAST_DISPATCH_TEXT__ === 'string' &&
+        window.__LAST_DISPATCH_TEXT__.indexOf('處置：114 分拆·彰化北段特開') >= 0,
+        window.__LAST_DISPATCH_TEXT__);
+
+      // 恢復正常後 statMissed 回到 3
+      q('#trainSummary .disp-btn').click();
+      q('#btnClearDisp').click();
+      T('S106 清除 114 分拆處置後恢復整趟延誤（statMissed=3）',
+        q('#statMissed').textContent === '3', '實際 ' + q('#statMissed').textContent);
+
+      // Stage 4 測試前置：切回起訖區間（彰化→嘉義 14:00–16:00）
+      setMode('section');
+      comboPick('#fromStation', '彰化');
+      comboPick('#toStation', '嘉義');
+      setVal('#timeFrom', '14:00');
+      setVal('#timeTo', '16:00');
+      q('#btnQuery').click();
+    });
+    step('Stage 4：雙帳守恆、調度工作台（點擊＋拖曳）、四道漏派防線與 LINE 派令', function () {
+      q('#btnClearDelays').click();
+      q('#btnClearDisps').click();
+      // 製造 301 +15（小林趕不上 303），並先把小林標為已通知，驗證後續調度自動重設為未通知
+      clickQuick('301', 15);
+      var xlNotify = document.querySelector('#chainBox .chain-block[data-name="小林"] .notify-btn');
+      if (xlNotify && xlNotify.textContent.indexOf('未通知') >= 0) xlNotify.click();
+
+      T('S107 漏派防線 ②：頂部雙帳條浮現並顯示 🚨 漏派 1 趟、🟡 滯留／斷鏈 1 人與工作台計數',
+        q('#ledgerStrip').hidden === false &&
+        q('#kpiLeak').textContent.indexOf('漏派 1 趟') >= 0 &&
+        q('#kpiStranded').textContent.indexOf('滯留／斷鏈 1 人') >= 0 &&
+        q('#btnWorkbench').textContent.indexOf('1 漏派') >= 0,
+        q('#kpiLeak').textContent + ' / ' + q('#kpiStranded').textContent);
+
+      // 漏派防線 ④：有漏派時按複製調度派令 → 彈出總檢核攔截確認視窗
+      q('#btnCopyOrder').click();
+      T('S108 漏派防線 ④：尚有漏派時按複製派令彈出攔截確認視窗列出 303 次',
+        q('#auditModal').hidden === false &&
+        q('#auditLeakList').textContent.indexOf('303 次') >= 0,
+        q('#auditLeakList').textContent);
+
+      // 點「返回工作台補齊」→ 關閉攔截視窗並開啟調度工作台
+      q('#btnAuditBack').click();
+      T('S109 調度工作台開啟：左側列 303 缺口、右側人力池含待機阿備且嚴格排除日管王內勤',
+        q('#auditModal').hidden === true &&
+        q('#workbenchModal').hidden === false &&
+        q('#wbGapsList').textContent.indexOf('303 次') >= 0 &&
+        q('#wbPoolList').textContent.indexOf('阿備') >= 0 &&
+        q('#wbPoolList').textContent.indexOf('王內勤') < 0,
+        q('#wbPoolList').textContent);
+
+      // 點擊「指派代打」讓阿備代打 303 → 漏派歸零、#1 小林自動重設為未通知
+      q('#wbPoolList .wb-assign-btn').click();
+      var xlNotifyAfter = document.querySelector('#chainBox .chain-block[data-name="小林"] .notify-btn');
+      T('S110 點擊指派代打後帳 A 漏派即時歸零（✅ 無漏派）且異動車長小林重設為 ☐ 未通知',
+        q('#wbGapCnt').textContent === '0' &&
+        q('#wbLogCnt').textContent === '1' &&
+        q('#kpiLeak').textContent.indexOf('無漏派') >= 0 &&
+        !!xlNotifyAfter && xlNotifyAfter.textContent.indexOf('未通知') >= 0,
+        'gaps=' + q('#wbGapCnt').textContent + ' notify=' + (xlNotifyAfter ? xlNotifyAfter.textContent : 'null'));
+
+      // 無漏派時按複製調度派令 → 不攔截直接產出 LINE 調度派令
+      q('#wbBtnCopyOrder').click();
+      T('S111 無漏派時直接複製 LINE 調度派令（含代打明細與待聯繫名單）',
+        q('#auditModal').hidden === true &&
+        typeof window.__LAST_DISPATCH_ORDER__ === 'string' &&
+        window.__LAST_DISPATCH_ORDER__.indexOf('【車長調度派令】') >= 0 &&
+        window.__LAST_DISPATCH_ORDER__.indexOf('【代打指派】303 次') >= 0 &&
+        window.__LAST_DISPATCH_ORDER__.indexOf('阿備') >= 0 &&
+        window.__LAST_DISPATCH_ORDER__.indexOf('小林') >= 0,
+        window.__LAST_DISPATCH_ORDER__);
+
+      // 復原（Undo）→ 303 缺口回復
+      q('#wbBtnUndo').click();
+      T('S112 點擊復原 Undo 後 303 缺口立即恢復且已調度歸零',
+        q('#wbGapCnt').textContent === '1' && q('#wbLogCnt').textContent === '0',
+        'gaps=' + q('#wbGapCnt').textContent + ' log=' + q('#wbLogCnt').textContent);
+
+      // HTML5 拖曳放開指派（dragstart → drop）並測試單筆撤銷
+      var candCard = q('#wbPoolList .wb-cand-card');
+      var gapCard = q('#wbGapsList .wb-gap-card');
+      var dt = new DataTransfer();
+      candCard.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      gapCard.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      gapCard.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      candCard.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      T('S113 HTML5 拖曳指派成功將阿備放進 303 缺口並使漏派歸零',
+        q('#wbGapCnt').textContent === '0' && q('#wbLogCnt').textContent === '1',
+        'gaps=' + q('#wbGapCnt').textContent);
+
+      // 切到「已調度」頁籤單筆撤銷
+      q('.wb-tab[data-wb-tab="log"]').click();
+      q('#wbLogList [data-revoke-action]').click();
+      T('S114 已調度清單單筆撤銷後恢復為 1 筆漏派缺口',
+        q('#wbGapCnt').textContent === '1' && q('#wbLogCnt').textContent === '0');
+      q('#btnCloseWorkbench').click();
+
+      // 折返重錨＋優先度 ① 原車折返滯留車長置頂＋主管強制複製
+      q('#btnClearDelays').click();
+      findRow('301').querySelector('.disp-btn').click();
+      q('input[name="dispType"][value="turnback"]').checked = true;
+      q('input[name="dispType"][value="turnback"]').dispatchEvent(new Event('change', { bubbles: true }));
+      q('#dispTurnStation').value = '員林';
+      q('#dispReturnTrain').value = '102';
+      q('#dispPrepMin').value = '15';
+      q('#btnSaveDisp').click();
+
+      q('#btnOpenWorkbench').click();
+      // 點選 102 折返重錨缺口卡
+      var gap102 = null;
+      document.querySelectorAll('#wbGapsList .wb-gap-card').forEach(function (el) {
+        if (el.textContent.indexOf('102 次') >= 0) gap102 = el;
+      });
+      if (gap102) gap102.click();
+      var firstCand = q('#wbPoolList .wb-cand-card');
+      T('S115 301 折返員林→102：雙帳檢出 2 缺口（102 折返重錨＋303 人車異地），102 人力池首位為「① 原車折返」小林',
+        q('#wbGapCnt').textContent === '2' &&
+        !!firstCand && firstCand.textContent.indexOf('小林') >= 0 &&
+        firstCand.textContent.indexOf('原車折返') >= 0,
+        'gaps=' + q('#wbGapCnt').textContent + ' first=' + (firstCand ? firstCand.textContent : 'null'));
+
+      // 點「折返改開」→ 102 缺口消化、303 保留在帳 A
+      firstCand.querySelector('.wb-assign-btn').click();
+      T('S116 執行折返改開後 102 缺口消除，小林原放棄之 303 仍留帳 A 守恆（漏派 2→1）',
+        q('#wbGapCnt').textContent === '1' &&
+        q('#wbGapsList').textContent.indexOf('303 次') >= 0 &&
+        q('#wbGapsList').textContent.indexOf('102 次') < 0,
+        'gaps=' + q('#wbGapCnt').textContent);
+
+      // 主管強制複製（尚有 303 缺口）
+      q('#wbBtnCopyOrder').click();
+      q('#btnAuditForceCopy').click();
+      T('S117 漏派防線 ④ 主管確認強制複製：產出派令含【折返改開】小林與 ⚠️ 尚有未補派缺口（1 趟）',
+        q('#auditModal').hidden === true &&
+        window.__LAST_DISPATCH_ORDER__.indexOf('【折返改開】小林') >= 0 &&
+        window.__LAST_DISPATCH_ORDER__.indexOf('⚠️ 尚有未補派缺口（1 趟') >= 0,
+        window.__LAST_DISPATCH_ORDER__);
+      q('#btnCloseWorkbench').click();
     });
 
     var i = 0;

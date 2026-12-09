@@ -673,6 +673,594 @@ eq('27k abc → null', CORE.normalizeTime24('abc', true), null);
 eq('27l parseHM 拒絕 25:00 與 14:60', CORE.parseHM('25:00') === null && CORE.parseHM('14:60') === null, true);
 
 // ============================================================
+// 28. 2026/12/07：車次 270（嘉義→花蓮）跨北端八堵↔暖暖東幹線順逆向與內插修正
+// ============================================================
+const STATIONS_270 = [
+  { id: '0900', name: '基隆', pos: 0 },
+  { id: '0920', name: '八堵', pos: 2 },
+  { id: '0930', name: '七堵', pos: 3 },
+  { id: '1000', name: '臺北', pos: 10 },
+  { id: '3360', name: '彰化', pos: 65 },
+  { id: '4080', name: '嘉義', pos: 81 },
+  { id: '4120', name: '新營', pos: 85 },
+  { id: '4220', name: '臺南', pos: 95 },
+  { id: '4400', name: '高雄', pos: 110 },
+  { id: '6000', name: '臺東', pos: 134 },
+  { id: '7000', name: '花蓮', pos: 135 },
+  { id: '7190', name: '宜蘭', pos: 142 },
+  { id: '7230', name: '頭城', pos: 144 },
+  { id: '7360', name: '瑞芳', pos: 147 },
+  { id: '7390', name: '暖暖', pos: 149 }
+];
+const IDX_270 = CORE.makeIndex(STATIONS_270);
+const nameOf270 = (id) => { const s = STATIONS_270.find((x) => x.id === id); return s ? s.name : id; };
+const T_270 = {
+  no: '270', type: '自強', line: 1, headsign: '往花蓮',
+  stops: [
+    ['4080', 352, 352], ['3360', 423, 425], ['1000', 596, 599],
+    ['0930', 622, 624], ['7230', 674, 676], ['7190', 691, 693], ['7000', 773, 773]
+  ]
+};
+eq('28a 270 查 彰化↔新營 → null（不因七堵→頭城跨線誤內插嘉義以南並誤判逆向）',
+  CORE.traverseSection(T_270, '3360', '4120', IDX_270.posById, nameOf270), null);
+eq('28b 270 查 新營↔臺南 → null',
+  CORE.traverseSection(T_270, '4120', '4220', IDX_270.posById, nameOf270), null);
+eq('28c 270 查 基隆↔七堵 → null（八堵轉東線不經基隆支線）',
+  CORE.traverseSection(T_270, '0900', '0930', IDX_270.posById, nameOf270), null);
+const tv270_BR = CORE.traverseSection(T_270, '0920', '7360', IDX_270.posById, nameOf270);
+ok('28d 270 查 八堵↔瑞芳（兩端皆未停靠但真實通過北端交界）→ 內插成功且為順向',
+  !!tv270_BR && tv270_BR.south === false && tv270_BR.enter < tv270_BR.exit);
+const tv270_CH = CORE.traverseSection(T_270, '4080', '7000', IDX_270.posById, nameOf270);
+eq('28e 270 嘉義→花蓮 全程方向＝順向（south=false）', tv270_CH && tv270_CH.south, false);
+eq('28f segmentSouth 嘉義→花蓮＝false（順向）', CORE.segmentSouth('4080', '7000', IDX_270.posById, T_270), false);
+eq('28g segmentSouth 七堵→花蓮＝false（順向）', CORE.segmentSouth('0930', '7000', IDX_270.posById, T_270), false);
+eq('28h segmentSouth 花蓮→嘉義＝true（逆向）', CORE.segmentSouth('7000', '4080', IDX_270.posById), true);
+const tv270_CC = CORE.traverseSection(T_270, '3360', '4080', IDX_270.posById, nameOf270);
+const r270_full = CORE.classifyRider({ title: '270', station: '嘉義', toStation: '花蓮' }, tv270_CC, IDX_270, '3360', '4080');
+eq('28i 270 車長值乘嘉義→花蓮 於彰化↔嘉義查詢為受影響(alighting)',
+  r270_full.affected === true && r270_full.delayOn === 'alighting', true);
+
+// ============================================================
+// 29. 2026/12/07：Stage 1 TDX 即時看板解析、手動鎖定雙軌合併與 #7 外段誤點傳入預警
+// ============================================================
+const tdxSnap1 = CORE.parseTdxLiveBoard({
+  UpdateTime: '2026-12-07T14:20:10+08:00',
+  SrcUpdateTime: '2026-12-07T14:20:00+08:00',
+  TrainLiveBoards: [
+    { TrainNo: '301', StationID: '3410', StationName: { Zh_tw: '員林' }, TrainStationStatus: 1, DelayTime: 16, UpdateTime: '2026-12-07T14:19:50+08:00' },
+    { TrainNo: '301', StationID: '3360', StationName: { Zh_tw: '彰化' }, TrainStationStatus: 1, DelayTime: 5, UpdateTime: '2026-12-07T14:05:00+08:00' },
+    { TrainNo: '114', StationID: '4400', StationName: { Zh_tw: '高雄' }, TrainStationStatus: 0, DelayTime: 20, UpdateTime: '2026-12-07T14:19:55+08:00' },
+    { TrainNo: '102', StationID: '4080', StationName: { Zh_tw: '嘉義' }, TrainStationStatus: 1, DelayTime: 0, UpdateTime: '2026-12-07T14:19:40+08:00' }
+  ]
+});
+eq('29a parseTdxLiveBoard 去重後車次數＝3', tdxSnap1.count, 3);
+eq('29b 301 保留較新時間之誤點 16 與站名員林',
+  tdxSnap1.byTrain['301'].delay === 16 && tdxSnap1.byTrain['301'].stationName === '員林', true);
+
+const m1 = CORE.mergeTdxDelays({
+  prevDelays: { '102': 45, '303': 8 },
+  manualLocks: { '102': true },
+  prevTdxByTrain: { '301': { delay: 10 }, '303': { delay: 8 } },
+  newTdxByTrain: {
+    '301': tdxSnap1.byTrain['301'],
+    '114': tdxSnap1.byTrain['114'],
+    '102': { no: '102', delay: 6, stationName: '嘉義' },
+    '303': { no: '303', delay: 0, stationName: '彰化' }
+  }
+});
+eq('29c 未鎖定 301 自動更新為 TDX 16 且趨勢 delta=+6',
+  m1.delays['301'] === 16 && m1.metaByTrain['301'].delta === 6, true);
+eq('29d 手動鎖定 102 維持 45 不被 TDX(6) 洗掉，且保留 tdxDelay=6 供對照',
+  m1.delays['102'] === 45 && m1.metaByTrain['102'].locked === true && m1.metaByTrain['102'].tdxDelay === 6, true);
+eq('29e 未鎖定 303 趕點回 0 分時自動清除延誤且 delta=-8',
+  m1.delays['303'] === undefined && m1.metaByTrain['303'].delta === -8, true);
+
+const mockCrew29 = {
+  byStaff: {
+    'A\u0000小林': [
+      { name: '小林', group: 'A', title: '301', station: '彰化', toStation: '嘉義', dep: 840, arr: 900 },
+      { name: '小林', group: 'A', title: '303', station: '嘉義', toStation: '彰化', dep: 914, arr: 990 }
+    ],
+    'A\u0000小葉': [
+      { name: '小葉', group: 'A', title: '114', station: '高雄', toStation: '嘉義', dep: 450, arr: 564 },
+      { name: '小葉', group: 'A', title: '121', station: '嘉義', toStation: '彰化', dep: 575, arr: 620 }
+    ]
+  },
+  labels: { 'A\u0000小林': '067-1', 'A\u0000小葉': '114-1' }
+};
+const inbound29 = CORE.scanExternalInboundRisks({
+  crew: mockCrew29,
+  delays: m1.delays,
+  tdxByTrain: tdxSnap1.byTrain,
+  threshold: 10,
+  visibleTrains: { '301': true }   // 301 已在當前畫面，114 在畫面外（高雄外段）
+});
+eq('29f 全段風險共 2 筆，畫面外外段預警 external 僅列 114（1 筆）',
+  inbound29.all.length === 2 && inbound29.external.length === 1 && inbound29.external[0].trainNo === '114', true);
+eq('29g 外段 114 +20 導致小葉接 121 緩衝 -9 標為 missed 且帶所在站高雄',
+  inbound29.external[0].status === 'missed' && inbound29.external[0].buffer === -9 && inbound29.external[0].tdxStation === '高雄', true);
+const repLive = CORE.formatDispatchReport({
+  mode: 'live', date: '2026-12-07', weekday: '一', liveMinDelay: 5, tdxTime: '14:20', buffer: 10,
+  stats: { trains: 1, crew: 1, missed: 1, shortOnly: 0, manual: 0 },
+  chains: []
+});
+ok('29h 即時異常模式通報標題正確', repLive.indexOf('【全線即時異常通報】2026/12/07（一）') >= 0 && repLive.indexOf('TDX 更新 14:20') >= 0);
+
+// ============================================================
+// 30. 2026/12/08：Stage 2 在途／待發判定、待機人力（排除日管／日內）與全天時間軸
+// ============================================================
+eq('30a 日管／日內／副座／助理／機班一律排除於調度池',
+  CORE.isExcludedDispatchGroup('日管') && CORE.isExcludedDispatchGroup('日內') &&
+  CORE.isExcludedDispatchGroup('副座') && CORE.isExcludedDispatchGroup('助理') &&
+  CORE.isExcludedDispatchGroup('機班') && !CORE.isExcludedDispatchGroup('A'), true);
+eq('30b 預備／待命／待機皆歸類為待機',
+  CORE.isStandbyLabel('預備班') && CORE.isStandbyLabel('站內待命') &&
+  CORE.isStandbyLabel('嘉義待機') && !CORE.isStandbyLabel('506-1'), true);
+
+const autoSb30 = CORE.extractAutoStandby([
+  { group: '日管', number: '內勤1', train: '預備', on: '08:00', off: '17:00', staff: { name: '王內勤', group: '日管' } },
+  { group: '日內', number: '內勤2', train: '待命', on: '08:00', off: '17:00', staff: { name: '林內勤', group: '日內' } },
+  { group: 'A', number: '預備1', train: '預備班', on: '07:00', off: '19:00', staff: { name: '張待機', group: 'A' } },
+  { group: 'B', number: '501-1', train: '501-1', on: '08:00', off: '16:00', staff: { name: '李正常', group: 'B' } }
+]);
+eq('30c extractAutoStandby 嚴格排除日管／日內，僅保留車長張待機並統一標為待機',
+  autoSb30.length === 1 && autoSb30[0].name === '張待機' && autoSb30[0].roleLabel === '待機', true);
+
+const avail30 = CORE.findAvailableCrew({
+  station: '彰化',
+  atMin: 870,   // 14:30
+  autoStandby: autoSb30,
+  manualStandby: [
+    { id: 'm1', name: '趙手動', group: 'A', station: '彰化', start: '12:00', end: '18:00', note: '機動' },
+    { id: 'm2', name: '錢嘉義', group: 'B', station: '嘉義', start: '12:00', end: '18:00', note: '' }
+  ],
+  rests: [
+    { name: '孫中場', group: 'A', station: '彰化', startMin: 800, endMin: 950, note: '下一班 2224' },
+    { name: '周內勤', group: '日內', station: '彰化', startMin: 800, endMin: 950, note: '' },
+    { name: '吳他站', group: 'C', station: '嘉義', startMin: 800, endMin: 950, note: '' }
+  ]
+});
+eq('30d 彰化 14:30 待機池含手動趙手動＋未指定站之張待機（排除嘉義錢手動）',
+  avail30.standby.length === 2 && avail30.standby[0].name === '趙手動' && avail30.standby[1].name === '張待機', true);
+eq('30e 彰化 14:30 中場非值乘僅列孫中場（餘 80 分，排除日內周內勤與嘉義吳他站）',
+  avail30.resting.length === 1 && avail30.resting[0].name === '孫中場' && avail30.resting[0].remainMin === 80, true);
+
+eq('30f classifyDutyPhase：未開車＝upcoming（待發可攔）',
+  CORE.classifyDutyPhase({ dep: 840, arr: 900, delay: 15, nowMin: 820 }), 'upcoming');
+eq('30g classifyDutyPhase：已上車未抵達＝onboard（在途受困）',
+  CORE.classifyDutyPhase({ dep: 840, arr: 900, delay: 15, nowMin: 905 }), 'onboard');
+eq('30h classifyDutyPhase：已過延後抵達＝done',
+  CORE.classifyDutyPhase({ dep: 840, arr: 900, delay: 15, nowMin: 920 }), 'done');
+
+const tl30 = CORE.buildFullDayTimeline({
+  segments: [
+    { kind: 'report', title: '報到', station: '嘉義', dep: 810, arr: 840 },
+    { kind: 'train', title: '301', station: '嘉義', toStation: '彰化', dep: 840, arr: 900 },
+    { kind: 'rest', title: '非值乘', station: '彰化', dep: 900, arr: 914 },
+    { kind: 'train', title: '303', station: '彰化', toStation: '嘉義', dep: 914, arr: 990 }
+  ],
+  tomorrowSegments: [
+    { kind: 'train', title: '102', station: '斗六', toStation: '彰化', start: '04:57', end: '05:38', dep: 297, arr: 338 }
+  ],
+  delays: { '301': 15 },
+  threshold: 10
+});
+eq('30i buildFullDayTimeline 偵測 301 +15 趕不上 303 且帶出明日首班 102',
+  tl30.trainCount === 2 && tl30.items[1].nextCheck && tl30.items[1].nextCheck.status === 'missed' &&
+  tl30.tomorrowFirst && tl30.tomorrowFirst.title === '102', true);
+
+// ============================================================
+// 31. 2026/12/08：Stage 3 #2 ETR 階梯推演、停駛／截短、折返、#3 南北分拆特開與 🔴 人車異地
+// ============================================================
+const idx31 = CORE.makeIndex([
+  { id: '1000', name: '台北', pos: 0 },
+  { id: '3300', name: '臺中', pos: 1 },
+  { id: '3360', name: '彰化', pos: 2 },
+  { id: '3410', name: '員林', pos: 3 },
+  { id: '4080', name: '嘉義', pos: 4 },
+  { id: '4400', name: '高雄', pos: 5 }
+]);
+const tt31 = {
+  '301': { no: '301', stops: [['3360', 840, 840], ['3410', 865, 867], ['4080', 900, 900]] },
+  '102': { no: '102', stops: [['4080', 860, 860], ['3410', 892, 894], ['3360', 920, 920], ['1000', 980, 980]] },
+  '114': { no: '114', stops: [['4400', 450, 450], ['4080', 564, 566], ['3360', 628, 630], ['3300', 709, 709]] }
+};
+
+// 31a–31e：#2 ETR 預計搶通階梯推演
+const etrTrains31 = [
+  { no: '301', enter: 840, south: true },
+  { no: '201', enter: 845, south: true },
+  { no: '101', enter: 850, south: true },
+  { no: '102', enter: 860, south: false },
+  { no: '303', enter: 914, south: false },
+  { no: '399', enter: 960, south: true }
+];
+const etr1 = CORE.computeEtrDelays({
+  trains: etrTrains31,
+  etrMin: 900,     // 15:00
+  headwayMin: 8,
+  manualLocks: { '101': true },
+  dispositions: {}
+});
+const etrMap1 = {};
+etr1.plan.forEach((p) => { etrMap1[p.no] = p; });
+eq('31a ETR 單線階梯推演：301(14:00)→+60、201(14:05)→+63、102(14:20)→+64、303(15:14)→+18',
+  etrMap1['301'].delay === 60 && etrMap1['201'].delay === 63 &&
+  etrMap1['102'].delay === 64 && etrMap1['303'].delay === 18, true);
+eq('31b ETR 尊重手動鎖定：101 不覆蓋且計入 lockedSkippedCount=1，但保留排隊序號',
+  etrMap1['101'].applied === false && etrMap1['101'].skippedReason === 'locked' &&
+  etrMap1['101'].queueIdx === 2 && etr1.lockedSkippedCount === 1, true);
+eq('31c ETR 晚於搶通且排隊已消化之 399(16:00) 不延誤（delay=0, after_etr）',
+  etrMap1['399'].delay === 0 && etrMap1['399'].applied === false && etrMap1['399'].skippedReason === 'after_etr', true);
+
+const etrCancel31 = CORE.computeEtrDelays({
+  trains: etrTrains31,
+  etrMin: 900,
+  headwayMin: 8,
+  dispositions: { '201': { type: 'cancel', scope: 'full' } }
+});
+const etrMapC = {};
+etrCancel31.plan.forEach((p) => { etrMapC[p.no] = p; });
+eq('31d ETR 跳過全停車次 201 不佔放行序號，後續 101 提前補位為 queueIdx=1（+58 分）',
+  etrMapC['201'].skippedReason === 'cancelled' && etrMapC['101'].queueIdx === 1 && etrMapC['101'].delay === 58, true);
+
+const etrDual31 = CORE.computeEtrDelays({
+  trains: etrTrains31,
+  etrMin: 900,
+  headwayMin: 8,
+  perDirection: true
+});
+const etrMapD = {};
+etrDual31.plan.forEach((p) => { etrMapD[p.no] = p; });
+eq('31e ETR 雙向分別放行（雙線）：逆向首車 301 與順向首車 102 皆為 queueIdx=0（準時 15:00 放行）',
+  etrMapD['301'].queueIdx === 0 && etrMapD['301'].delay === 60 &&
+  etrMapD['102'].queueIdx === 0 && etrMapD['102'].delay === 40, true);
+
+// 31f–31h：全停／區間截短 ＋ 滯留站 ＋ 🔴 人車異地
+const seg301 = { title: '301', station: '彰化', toStation: '嘉義', dep: 840, arr: 900 };
+const seg303 = { title: '303', station: '嘉義', toStation: '彰化', dep: 914, arr: 990 };
+const chFullCancel = CORE.buildChain({
+  seg: seg301, trainNo: '301', delay: 30, delayOn: 'alighting', next: seg303,
+  delays: { '301': 30 }, threshold: 10,
+  dispositions: { '301': { type: 'cancel', scope: 'full' } },
+  trainsByNo: tt31, index: idx31
+});
+eq('31f 301 全停：車長免值乘留彰化，下班 303 於嘉義開 → 🔴 人車異地（locmismatch, severity 0）',
+  chFullCancel.exempted === true && chFullCancel.actualStation === '彰化' &&
+  chFullCancel.next.kind === 'locmismatch' && chFullCancel.next.status === 'missed' &&
+  chFullCancel.next.expectedStation === '嘉義' && CORE.chainSeverity(chFullCancel) === 0, true);
+
+const chCancelSameStn = CORE.buildChain({
+  seg: seg301, trainNo: '301', delay: 30, delayOn: 'alighting',
+  next: { title: '305', station: '彰化', toStation: '臺中', dep: 920, arr: 950 },
+  delays: { '301': 30 }, threshold: 10,
+  dispositions: { '301': { type: 'cancel', scope: 'full' } },
+  trainsByNo: tt31, index: idx31
+});
+eq('31g 301 全停但下班 305 同在彰化發車 → exempted_ok（不製造假紅警示）',
+  chCancelSameStn.next.kind === 'exempted_ok' && chCancelSameStn.next.status === 'ok', true);
+
+const chBothCancelled = CORE.buildChain({
+  seg: seg301, trainNo: '301', delay: 30, delayOn: 'alighting', next: seg303,
+  delays: {}, threshold: 10,
+  dispositions: { '301': { type: 'cancel', scope: 'full' }, '303': { type: 'cancel', scope: 'full' } },
+  trainsByNo: tt31, index: idx31
+});
+eq('31g2 301 與 303 雙雙全停 → nextcancelled（不誤報人車異地）',
+  chBothCancelled.next.kind === 'nextcancelled' && chBothCancelled.next.status === 'ok', true);
+
+const chPartial = CORE.buildChain({
+  seg: seg301, trainNo: '301', delay: 10, delayOn: 'alighting', next: seg303,
+  delays: { '301': 10 }, threshold: 10,
+  dispositions: { '301': { type: 'cancel', scope: 'partial', truncateStation: '員林', keepSide: 'before' } },
+  trainsByNo: tt31, index: idx31
+});
+eq('31h 301 截短於員林止：車長實際僅值乘至員林（到 875）並滯留員林 → 🔴 人車異地',
+  chPartial.truncated === true && chPartial.actualStation === '員林' &&
+  chPartial.arrNew === 875 && chPartial.next.kind === 'locmismatch' &&
+  chPartial.next.actualStation === '員林', true);
+
+const evPartialAfter = CORE.evaluateRiderDisposition({
+  seg: { title: '301', station: '員林', toStation: '嘉義', dep: 867, arr: 900 },
+  trainNo: '301', train: tt31['301'], delay: 10,
+  dispositions: { '301': { type: 'cancel', scope: 'partial', truncateStation: '員林', keepSide: 'after' } },
+  index: idx31
+});
+eq('31h2 301 改由員林始發（keepSide=after）：員林上車之車長照常開行不免值乘',
+  evPartialAfter.exempted === false && evPartialAfter.actualStation === '嘉義' && evPartialAfter.effectiveDelay === 10, true);
+
+// 31i–31k：折返改開回頭車（turnback）＋ 回頭車配對連動
+const tbDisps = {
+  '301': { type: 'turnback', turnbackStation: '員林', returnTrainNo: '102', prepMin: 15 }
+};
+const tbPlan31 = CORE.computeTurnbackPlan({
+  fromTrainNo: '301', fromTrain: tt31['301'], fromDelay: 20,
+  disp: tbDisps['301'], returnTrain: tt31['102'], index: idx31
+});
+// 301 員林表定到 865 + 延誤 20 = 885；+ 整備 15 = 900；102 員林表定開 894 → 預估 900 開（延誤 +6 分）
+eq('31i computeTurnbackPlan：301(+20) 抵員林 885＋整備 15＝900，回頭車 102 原 894 開 → 延誤 +6 分並附就地改開提示',
+  tbPlan31.arrAtTurnback === 885 && tbPlan31.earliestReturnDep === 900 &&
+  tbPlan31.estReturnDep === 900 && tbPlan31.estReturnDelay === 6 &&
+  tbPlan31.hint.indexOf('原車滯留車長可就地改開回頭車 102') >= 0, true);
+
+const chTurnbackOut = CORE.buildChain({
+  seg: seg301, trainNo: '301', delay: 20, delayOn: 'alighting', next: seg303,
+  delays: { '301': 20 }, threshold: 10,
+  dispositions: tbDisps, trainsByNo: tt31, index: idx31
+});
+eq('31j 301 折返員林改開 102：車長滯留員林報人車異地且帶回頭車改開提示',
+  chTurnbackOut.actualStation === '員林' && chTurnbackOut.next.kind === 'locmismatch' &&
+  chTurnbackOut.next.turnbackHint.indexOf('102') >= 0, true);
+
+const evRetBefore = CORE.evaluateRiderDisposition({
+  seg: { title: '102', station: '嘉義', toStation: '彰化', dep: 860, arr: 920 },
+  trainNo: '102', train: tt31['102'], delay: 0,
+  dispositions: tbDisps, delays: { '301': 20 }, trainsByNo: tt31, index: idx31
+});
+const evRetAfter = CORE.evaluateRiderDisposition({
+  seg: { title: '102', station: '彰化', toStation: '台北', dep: 920, arr: 980 },
+  trainNo: '102', train: tt31['102'], delay: 0,
+  dispositions: tbDisps, delays: { '301': 20 }, trainsByNo: tt31, index: idx31
+});
+eq('31k 回頭車 102 連動：嘉義上車（員林以南停駛側）免值乘留嘉義；彰化上車（員林以北開行側）自動帶入折返延誤 +6 分',
+  evRetBefore.dispositionType === 'turnback_return' && evRetBefore.exempted === true && evRetBefore.actualStation === '嘉義' &&
+  evRetAfter.dispositionType === 'turnback_return' && evRetAfter.exempted === false && evRetAfter.effectiveDelay === 6, true);
+
+// 31l–31o：#3 同車次南北分拆特開（split）
+const splitDisps = {
+  '114': { type: 'split', splitStation: '彰化', specialSide: 'north', specialDelay: 0, otherSideAction: 'delay' }
+};
+const ch114South1 = CORE.buildChain({
+  seg: { title: '114', station: '高雄', toStation: '嘉義', dep: 450, arr: 564 },
+  trainNo: '114', delay: 40, delayOn: 'alighting',
+  next: { title: '121', station: '嘉義', toStation: '彰化', dep: 575, arr: 620 },
+  delays: { '114': 40 }, threshold: 10, dispositions: splitDisps, trainsByNo: tt31, index: idx31
+});
+const ch114North = CORE.buildChain({
+  seg: { title: '114', station: '彰化', toStation: '臺中', dep: 630, arr: 709 },
+  trainNo: '114', delay: 40, delayOn: 'alighting',
+  next: { title: '125', station: '臺中', toStation: '台北', dep: 735, arr: 810 },
+  delays: { '114': 40 }, threshold: 10, dispositions: splitDisps, trainsByNo: tt31, index: idx31
+});
+eq('31l #3 114 彰化北段特開：南段小葉（高雄→嘉義）套用 +40 延誤趕不上 121（緩衝 -29）',
+  ch114South1.dispositionType === 'split_other' && ch114South1.effectiveDelay === 40 &&
+  ch114South1.next.status === 'missed' && ch114South1.next.buffer === -29, true);
+eq('31m #3 114 彰化北段特開：北段小周（彰化→臺中）獨立實體準點 +0、接 125 緩衝 +26 正常（絕不誤判趕不上）',
+  ch114North.dispositionType === 'split_special' && ch114North.entityLabel === '114(北段特開)' &&
+  ch114North.effectiveDelay === 0 && ch114North.next.status === 'ok' && ch114North.next.buffer === 26, true);
+
+const splitCancelDisps = {
+  '114': { type: 'split', splitStation: '彰化', specialSide: 'north', specialDelay: 0, otherSideAction: 'cancel' }
+};
+const ch114SouthCancel = CORE.buildChain({
+  seg: { title: '114', station: '高雄', toStation: '嘉義', dep: 450, arr: 564 },
+  trainNo: '114', delay: 40, delayOn: 'alighting',
+  next: { title: '121', station: '嘉義', toStation: '彰化', dep: 575, arr: 620 },
+  delays: { '114': 40 }, threshold: 10, dispositions: splitCancelDisps, trainsByNo: tt31, index: idx31
+});
+eq('31n #3 114 南段停駛＋北段特開：南段車長免值乘滯留高雄 → 接嘉義 121 觸發 🔴 人車異地',
+  ch114SouthCancel.exempted === true && ch114SouthCancel.actualStation === '高雄' &&
+  ch114SouthCancel.next.kind === 'locmismatch', true);
+
+const evSplitCross = CORE.evaluateRiderDisposition({
+  seg: { title: '114', station: '嘉義', toStation: '臺中', dep: 566, arr: 709 },
+  trainNo: '114', train: tt31['114'], delay: 40,
+  dispositions: splitDisps, trainsByNo: tt31, index: idx31
+});
+eq('31o #3 橫跨分拆站（嘉義→臺中跨彰化）自動截斷於彰化並標記滯留',
+  evSplitCross.truncated === true && evSplitCross.actualStation === '彰化' && evSplitCross.stranded === true, true);
+
+// 31p–31q：全天時間軸與 LINE 通報整合處置與人車異地
+const tl31 = CORE.buildFullDayTimeline({
+  segments: [
+    { kind: 'report', title: '報到', station: '彰化', dep: 810, arr: 840 },
+    { kind: 'train', title: '301', station: '彰化', toStation: '嘉義', dep: 840, arr: 900 },
+    { kind: 'train', title: '303', station: '嘉義', toStation: '彰化', dep: 914, arr: 990 }
+  ],
+  delays: {},
+  dispositions: { '301': { type: 'cancel', scope: 'full' } },
+  trainsByNo: tt31,
+  index: idx31,
+  threshold: 10
+});
+eq('31p buildFullDayTimeline 整合全停處置並於時間軸標記 locmismatch',
+  tl31.items[1].exempted === true && tl31.items[1].nextCheck && tl31.items[1].nextCheck.kind === 'locmismatch', true);
+
+const rep31 = CORE.formatDispatchReport({
+  mode: 'section', date: '2026-12-08', weekday: '二',
+  fromName: '彰化', toName: '嘉義', timeFrom: '14:00', timeTo: '16:00', dirText: '雙向', buffer: 10,
+  stats: { trains: 5, crew: 5, missed: 1, locMismatch: 1, shortOnly: 0, manual: 0 },
+  dispositions: { '301': { type: 'cancel', scope: 'full' } },
+  chains: [Object.assign({ name: '小林', group: 'A', label: '067-1', trainNo: '301', section: '彰化→嘉義', delay: 0 }, chFullCancel)]
+});
+ok('31q formatDispatchReport 含處置摘要、含人車異地計數與 🔴 人車異地明細',
+  rep31.indexOf('處置：301 全停') >= 0 &&
+  rep31.indexOf('含人車異地 1') >= 0 &&
+  rep31.indexOf('🔴 人車異地（滯留 彰化') >= 0);
+
+// ============================================================
+// 32. 2026/12/09：Stage 4 雙帳連動守恆、代打／互換／折返改開、骨牌效應、人力優先排序與 LINE 派令
+// ============================================================
+const crew32 = {
+  byStaff: {
+    'A\u0000小林': [
+      { name: '小林', group: 'A', title: '301', station: '彰化', toStation: '嘉義', dep: 840, arr: 900 },
+      { name: '小林', group: 'A', title: '303', station: '嘉義', toStation: '彰化', dep: 914, arr: 990 }
+    ],
+    'B\u0000大華': [
+      { name: '大華', group: 'B', title: '102', station: '嘉義', toStation: '彰化', dep: 860, arr: 920 }
+    ],
+    'D\u0000阿忠': [
+      { name: '阿忠', group: 'D', title: '101', station: '彰化', toStation: '嘉義', dep: 850, arr: 910 },
+      { name: '阿忠', group: 'D', title: '109', station: '嘉義', toStation: '高雄', dep: 930, arr: 1020 }
+    ],
+    'A\u0000小王': [
+      { name: '小王', group: 'A', title: '401', station: '彰化', toStation: '嘉義', dep: 600, arr: 660 },
+      { name: '小王', group: 'A', title: '402', station: '嘉義', toStation: '彰化', dep: 690, arr: 750 },
+      { name: '小王', group: 'A', title: '403', station: '彰化', toStation: '高雄', dep: 780, arr: 900 }
+    ],
+    'B\u0000小趙': [
+      { name: '小趙', group: 'B', title: '105', station: '彰化', toStation: '嘉義', dep: 810, arr: 870 },
+      { name: '小趙', group: 'B', title: '305', station: '嘉義', toStation: '高雄', dep: 950, arr: 1040 }
+    ],
+    'A\u0000小葉': [
+      { name: '小葉', group: 'A', title: '114', station: '高雄', toStation: '嘉義', dep: 450, arr: 564 },
+      { name: '小葉', group: 'A', title: '121', station: '嘉義', toStation: '彰化', dep: 575, arr: 620 }
+    ],
+    'A\u0000小周': [
+      { name: '小周', group: 'A', title: '114', station: '彰化', toStation: '臺中', dep: 630, arr: 709 },
+      { name: '小周', group: 'A', title: '125', station: '臺中', toStation: '台北', dep: 735, arr: 810 }
+    ]
+  },
+  labels: { 'A\u0000小林': '067-1', 'B\u0000大華': '068-2', 'D\u0000阿忠': '073-1' }
+};
+
+// 32a：301 +15 造成小林趕不上 303 → 進帳 A 與帳 B
+const led32a = CORE.computeDispatchLedger({
+  crew: crew32, delays: { '301': 15 }, dispositions: {}, dispatchActions: [],
+  trainsByNo: tt31, index: idx31, threshold: 10, scopeTrains: { '301': true, '303': true }
+});
+eq('32a 301 +15：帳 A 檢出 303 趕不上（leakCount=1），帳 B 列出小林斷鏈',
+  led32a.summary.leakCount === 1 && led32a.ledgerA[0].trainNo === '303' &&
+  led32a.ledgerA[0].leakType === 'missed' && led32a.summary.strandedCount === 1, true);
+
+// 32b：指派待機阿備代打 303 → 雙帳漏派歸零
+const seg303Id = led32a.ledgerA[0].segId;
+const led32b = CORE.computeDispatchLedger({
+  crew: crew32, delays: { '301': 15 }, dispositions: {},
+  dispatchActions: [{
+    id: 'a1', type: 'cover', targetSegId: seg303Id, targetTrainNo: '303',
+    targetSection: '嘉義→彰化', targetDep: 914, origStaffKey: 'A||小林', origName: '小林', origGroup: 'A',
+    assigneeKey: 'A||阿備', assigneeName: '阿備', assigneeGroup: 'A'
+  }],
+  trainsByNo: tt31, index: idx31, threshold: 10, scopeTrains: { '301': true, '303': true },
+  autoStandby: [{ name: '阿備', group: 'A', station: '', startMin: 480, endMin: 1200 }]
+});
+eq('32b 待機阿備代打 303 後帳 A 漏派歸零（leakCount=0）且記錄雙方為異動車長',
+  led32b.summary.leakCount === 0 && !!led32b.touchedStaff['A||小林'] && !!led32b.touchedStaff['A||阿備'], true);
+
+// 32c：三班守恆（全停留彰化 → 第 2 趟 402 代打 → 第 3 趟 403 彰化開自動歸隊無誤警）
+const led32c1 = CORE.computeDispatchLedger({
+  crew: crew32, delays: {}, dispositions: { '401': { type: 'cancel', scope: 'full' } }, dispatchActions: [],
+  trainsByNo: tt31, index: idx31, threshold: 10, scopeTrains: { '401': true }
+});
+const seg402Gap = led32c1.ledgerA.find((g) => g.trainNo === '402');
+const led32c2 = CORE.computeDispatchLedger({
+  crew: crew32, delays: {}, dispositions: { '401': { type: 'cancel', scope: 'full' } },
+  dispatchActions: [{
+    id: 'a2', type: 'cover', targetSegId: seg402Gap.segId, targetTrainNo: '402',
+    targetSection: '嘉義→彰化', targetDep: 690, origStaffKey: 'A||小王', origName: '小王', origGroup: 'A',
+    assigneeKey: 'A||阿備', assigneeName: '阿備', assigneeGroup: 'A'
+  }],
+  trainsByNo: tt31, index: idx31, threshold: 10, scopeTrains: { '401': true },
+  autoStandby: [{ name: '阿備', group: 'A', station: '', startMin: 480, endMin: 1200 }]
+});
+eq('32c 全停留彰化→第 2 趟 402 報人車異地；代打 402 後第 3 趟 403（彰化開）自動歸隊，漏派歸零',
+  !!seg402Gap && seg402Gap.leakType === 'locmismatch' && led32c2.summary.leakCount === 0 && led32c2.summary.strandedCount === 0, true);
+
+// 32d：折返重錨段（301 折返員林改開 102）＋ 原車長改開回頭車後原 303 仍留帳 A 守恆
+const led32d1 = CORE.computeDispatchLedger({
+  crew: crew32, delays: {}, dispositions: { '301': { type: 'turnback', turnbackStation: '員林', returnTrainNo: '102', prepMin: 15 } },
+  dispatchActions: [], trainsByNo: tt31, index: idx31, threshold: 10, scopeTrains: { '301': true, '102': true }
+});
+const tb102Gap = led32d1.ledgerA.find((g) => g.trainNo === '102' && g.isTurnbackReanchor);
+const led32d2 = CORE.computeDispatchLedger({
+  crew: crew32, delays: {}, dispositions: { '301': { type: 'turnback', turnbackStation: '員林', returnTrainNo: '102', prepMin: 15 } },
+  dispatchActions: [{
+    id: 'a3', type: 'turnback_assign', fromTrainNo: '301', returnTrainNo: '102', turnbackStation: '員林',
+    targetSegId: tb102Gap.segId, targetTrainNo: '102', targetSection: '員林→彰化', targetDep: tb102Gap.depNew,
+    origStaffKey: 'B||大華', origName: '大華', origGroup: 'B',
+    assigneeKey: 'A||小林', assigneeName: '小林', assigneeGroup: 'A'
+  }],
+  trainsByNo: tt31, index: idx31, threshold: 10, scopeTrains: { '301': true, '102': true }
+});
+eq('32d 折返重錨：102 員林→彰化缺車長由小林折返改開後消除，原放棄之 303 仍自動留在帳 A',
+  !!tb102Gap && tb102Gap.leakType === 'unassigned' &&
+  !led32d2.ledgerA.some((g) => g.trainNo === '102') &&
+  led32d2.ledgerA.some((g) => g.trainNo === '303'), true);
+
+// 32e：骨牌效應偵測（調走阿忠代打 303，導致阿忠原本 109 嘉義→高雄開天窗浮上帳 A）
+const led32e = CORE.computeDispatchLedger({
+  crew: crew32, delays: { '301': 15 }, dispositions: {},
+  dispatchActions: [{
+    id: 'a4', type: 'cover', targetSegId: seg303Id, targetTrainNo: '303',
+    targetSection: '嘉義→彰化', targetDep: 914, origStaffKey: 'A||小林', origName: '小林', origGroup: 'A',
+    assigneeKey: 'D||阿忠', assigneeName: '阿忠', assigneeGroup: 'D'
+  }],
+  trainsByNo: tt31, index: idx31, threshold: 10, scopeTrains: { '301': true, '303': true }
+});
+eq('32e 骨牌防線：拉走阿忠代打 303 導致其原班 109（嘉義→高雄）自動冒出帳 A 新缺口',
+  !led32e.ledgerA.some((g) => g.trainNo === '303') &&
+  led32e.ledgerA.some((g) => g.trainNo === '109'), true);
+
+// 32f：兩人後續班表互換（swap_tail）一次解雙鏈
+const led32f1 = CORE.computeDispatchLedger({
+  crew: crew32, delays: { '301': 25 }, dispositions: {}, dispatchActions: [],
+  trainsByNo: tt31, index: idx31, threshold: 10, scopeTrains: { '301': true, '303': true, '305': true }
+});
+const led32f2 = CORE.computeDispatchLedger({
+  crew: crew32, delays: { '301': 25 }, dispositions: {},
+  dispatchActions: [{
+    id: 'a5', type: 'swap_tail',
+    staffAKey: 'A||小林', staffAName: '小林', staffAGroup: 'A',
+    staffBKey: 'B||小趙', staffBName: '小趙', staffBGroup: 'B',
+    pivotMin: 914, targetSegId: seg303Id
+  }],
+  trainsByNo: tt31, index: idx31, threshold: 10, scopeTrains: { '301': true, '303': true, '305': true }
+});
+eq('32f 後續互換 swap_tail：小林(301+25)與小趙(105準點)自 15:14 互換 303↔305 後雙帳漏派歸零',
+  led32f1.summary.leakCount === 1 && led32f2.summary.leakCount === 0, true);
+
+// 32g：南北分拆特開雙帳守恆（不誤傷準點北段 125）
+const led32g = CORE.computeDispatchLedger({
+  crew: crew32, delays: { '114': 40 },
+  dispositions: { '114': { type: 'split', splitStation: '彰化', specialSide: 'north', specialDelay: 0, otherSideAction: 'delay' } },
+  dispatchActions: [], trainsByNo: tt31, index: idx31, threshold: 10, scopeTrains: { '114': true }
+});
+eq('32g 114 彰化北段特開：帳 A 僅列南段受影響之 121，絕不誤報北段準點特開側之 125',
+  led32g.ledgerA.some((g) => g.trainNo === '121') && !led32g.ledgerA.some((g) => g.trainNo === '125'), true);
+
+// 32h：人力池三級排序（①折返滯留 → ②同站待機 → ③中場空檔）且嚴格排除日管／日內
+const cands32 = CORE.rankDispatchCandidates({
+  gap: tb102Gap,
+  ledger: led32d1,
+  autoStandby: [
+    { name: '王內勤', group: '日管', station: '員林', startMin: 480, endMin: 1200 },
+    { name: '林內勤', group: '日內', station: '員林', startMin: 480, endMin: 1200 }
+  ],
+  manualStandby: [
+    { id: 'ms1', name: '陳待機', group: 'A', station: '員林', start: '08:00', end: '20:00' }
+  ],
+  rests: [
+    { name: '孫中場', group: 'B', station: '員林', startMin: 840, endMin: 960, note: '休息中' },
+    { name: '周內勤', group: '日內', station: '員林', startMin: 840, endMin: 960, note: '' }
+  ]
+});
+eq('32h 人力池優先序：①小林(原車折返) → ②陳待機(待機) → ③孫中場(中場空檔)，嚴格排除日管／日內',
+  cands32.length === 3 &&
+  cands32[0].name === '小林' && cands32[0].priority === 1 && cands32[0].actionType === 'turnback_assign' &&
+  cands32[1].name === '陳待機' && cands32[1].priority === 2 &&
+  cands32[2].name === '孫中場' && cands32[2].priority === 3, true);
+
+// 32i：LINE 調度派令格式化
+const order32 = CORE.formatDispatchOrder({
+  date: '2026-12-09', weekday: '三',
+  dispositions: { '301': { type: 'turnback', turnbackStation: '員林', returnTrainNo: '102', prepMin: 15 } },
+  dispatchActions: [{
+    type: 'turnback_assign', assigneeName: '小林', assigneeGroup: 'A',
+    turnbackStation: '員林', returnTrainNo: '102', targetSection: '員林→彰化', targetDep: 894, origName: '大華'
+  }],
+  ledger: led32d2,
+  unnotifiedCrew: ['小林（A）', '大華（B）']
+});
+ok('32i formatDispatchOrder 產出完整 LINE 派令（處置、折返改開、尚有缺口警示與待聯繫名單）',
+  order32.indexOf('【車長調度派令】2026/12/09（三）') >= 0 &&
+  order32.indexOf('📋 列車處置：') >= 0 &&
+  order32.indexOf('【折返改開】小林（A）') >= 0 &&
+  order32.indexOf('⚠️ 尚有未補派缺口（1 趟') >= 0 &&
+  order32.indexOf('📣 待聯繫異動車長：小林（A）、大華（B）') >= 0);
+
+// ============================================================
 // 結果
 // ============================================================
 console.log('PASS ' + pass + ' / FAIL ' + fail);
