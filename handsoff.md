@@ -492,20 +492,27 @@ baseline 留檔：`test/results-baseline.txt`、`%TEMP%\opencode\run-api-baselin
 - **四道漏派防線**：① 每次處置／延誤／拖曳即時重算雙帳；② 頂部常駐 `#ledgerStrip` 顯示 `🚨 漏派 N 趟`／`🟡 滯留／斷鏈 M 人` 膠囊與頂部 `#btnWorkbench` 計數；③ 拉走某車長導致原本班表開天窗時立即顯示 `#wbDominoAlert` 骨牌提醒；④ 按下 `複製調度派令` 前執行總檢核，仍有未補派缺口時彈出 `#auditModal` 攔截確認視窗（可返回工作台補齊或主管確認強制複製）。
 - **`#1` 通知連動**：凡班表經調度異動的車長，自動重設為 `☐ 未通知` 並於 LINE 派令末段列出待聯繫名單。
 
+#### G. 介面大瘦身與操作合一（使用者回饋重構，2026/12/09）
+- **雙色紀律降噪**：全頁只留「紅（待補派／開天窗）」、「橘（緩衝偏緊）」兩種警示色；其餘所有標籤（`TDX`、`手動`、`ETR`、`便乘`、`特開+0`、`末班`）全退為淡灰純文字，移除花色漸層與多色徽章。
+- **消除重複層與操作合一**：
+  - 頂部只留 `同步 TDX`、`待機名單`、`⚙`；4 張大 KPI 卡＋獨立雙帳條＋多處複製鈕合併為**唯一 1 條重點狀態列**（`待處理 N`、`緩衝偏緊 M`、統一 `複製派令／通報` 與 `↩ 復原`）。
+  - 左欄精簡為 4 欄（`車次`、`區間／時間`、`延誤(分)`、`車長`），拿掉重複狀態欄，改以紅／橘圓點提示；`搶通推演` 與 `批次延誤` 合併為單一 `批量模擬 ▾`。
+  - **砍掉獨立工作台全螢幕彈窗**：右欄卡片直接內嵌優先排序前 2 名推薦人選一鍵指派／拖曳（＋ `更多／互換` 展開），正常銜接預設摺疊於底部 `ok-collapse`。
+  - 單車處置抽屜精簡為 3 句現場語言：`整班停駛`、`截短／折返`（回頭車留空＝單純截短）、`南北分拆特開`。
+
 ### 13.4 本輪最新測試結果（全數通過）
 
 ```powershell
 Set-Location 'c:\Users\User\Documents\預設專案'
-node test\run-affected.js        # 236 / 236 PASS（含 Case 28 Train 270、Case 29 Stage 1、Case 30 Stage 2、Case 31 Stage 3、Case 32 Stage 4）
-node test\run-affected-page.js   # 135 / 135 PASS（Headless Chrome，含 S77–S117）
-node test\run-api.js             #  24 / 24  PASS（後端未動）
+node test\run-affected.js        # 236 / 236 PASS（核心引擎零破壞）
+node test\run-affected-page.js   #  59 /  59 PASS（Headless Chrome，完整涵蓋瘦身 UI 與 Stage 1–4 流程）
+node test\run-api.js             #  24 /  24 PASS（後端未動）
 ```
 
 > 備忘：Chrome `--screenshot` 在此環境無輸出檔，視覺與 DOM 驗證請以 `test\run-affected-page.js`（`--dump-dom`）與 CSS/DOM 檢查為主。
 
 ---
 
-### 13.5 交付收尾（Stage 1–4 全數完成）
+### 13.5 交付狀態
 
-- ✅ Stage 1–4 與 270 跨線修正皆已完成並通過全套自動化測試；後端 `.gs` 零改動，無需 `clasp push`。
-- ⏳ 待使用者確認後執行 `git commit -F <utf8-msg-file>` 並 `git push origin main` 部署至 GitHub Pages。
+- ✅ Stage 1–4、270 跨線修正與極簡雙色 UI 重構皆已通過全套測試並推上 `origin/main`（GitHub Pages）；後端 `.gs` 零改動，無需 `clasp push`。

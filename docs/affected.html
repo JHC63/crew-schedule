@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f3f6f4">
+  <meta name="theme-color" content="#f5f7f6">
   <meta name="color-scheme" content="light">
   <!-- 主管用獨立頁：不進 LIFF、不從首頁／底部導覽連結，只給書籤（affected-plan.md §2） -->
   <title>受影響列車</title>
@@ -11,12 +11,13 @@
 </head>
 <body>
   <noscript>
-    <div style="margin:16px;padding:16px;border-radius:14px;background:#fff;font:14px/1.6 sans-serif;color:#14221a">
+    <div style="margin:16px;padding:16px;border-radius:12px;background:#fff;font:14px/1.6 sans-serif;color:#14221a">
       這個頁面需要 JavaScript。請開啟瀏覽器的 JavaScript，或改用 Chrome／Edge 開啟。
     </div>
   </noscript>
 
   <div class="page">
+    <!-- 頂部極簡列：只留 同步 TDX、待機名單、設定齒輪 -->
     <header class="topbar">
       <div class="brand">
         <span class="brand-logo" aria-hidden="true">影</span>
@@ -26,37 +27,35 @@
         </div>
       </div>
       <div class="topbar-right">
-        <div class="tdx-bar" id="tdxBar" aria-label="TDX 即時動態同步">
-          <button id="btnTdxSync" class="btn small tdx-sync-btn" type="button" title="立即連線 TDX 取得全線列車即時位置與誤點">
-            <span class="tdx-dot" id="tdxDot" aria-hidden="true"></span>
-            <span id="tdxBtnLabel">同步 TDX</span>
-          </button>
-          <details class="tdx-pop">
-            <summary class="tdx-pop-btn" title="TDX 自動同步頻率與狀態">設定 ▾</summary>
-            <div class="tdx-pop-panel">
-              <label class="tdx-interval-wrap">
-                <span>自動同步</span>
-                <select id="tdxInterval" aria-label="TDX 自動同步間隔">
-                  <option value="0" selected>手動（省額度）</option>
-                  <option value="5">每 5 分</option>
-                  <option value="10">每 10 分</option>
-                  <option value="15">每 15 分</option>
-                  <option value="3">每 3 分</option>
-                  <option value="1">每 1 分</option>
-                </select>
-              </label>
-              <div class="tdx-meta" id="tdxMeta">未同步（今日 0 次）</div>
-              <div class="tdx-pop-hint">訪客模式每日約 20 次上限</div>
-              <button id="btnReloadCrew" class="btn small" type="button" title="略過快取，重新從試算表載入今日與明日班表">重新載入班表</button>
-            </div>
-          </details>
-        </div>
-        <button id="btnWorkbench" class="btn small wb-open-btn" type="button" title="開啟車長調度工作台與雙帳守恆檢核">調度工作台</button>
-        <button id="btnResources" class="btn small res-btn" type="button" title="查詢各站中場非值乘與管理當日待機人員">可用人力</button>
-        <button id="btnLayout" class="btn small layout-btn" type="button" title="切換雙欄並列／上下單欄檢視">雙欄並列</button>
+        <button id="btnTdxSync" class="btn small tdx-sync-btn" type="button" title="連線 TDX 取得全線即時誤點與位置">
+          <span class="tdx-dot" id="tdxDot" aria-hidden="true"></span>
+          <span id="tdxBtnLabel">同步 TDX</span>
+        </button>
+        <button id="btnResources" class="btn small" type="button" title="查詢各站空檔車長與管理當日待機名單">待機名單</button>
+        <details class="gear-pop" id="gearPop">
+          <summary class="btn small gear-btn" title="同步設定、班表重載與版面" aria-label="設定">⚙</summary>
+          <div class="pop-panel gear-panel">
+            <label class="pop-row">
+              <span>自動同步 TDX</span>
+              <select id="tdxInterval" aria-label="TDX 自動同步間隔">
+                <option value="0" selected>手動（省額度）</option>
+                <option value="5">每 5 分</option>
+                <option value="10">每 10 分</option>
+                <option value="15">每 15 分</option>
+                <option value="3">每 3 分</option>
+                <option value="1">每 1 分</option>
+              </select>
+            </label>
+            <div class="pop-meta" id="tdxMeta">未同步（今日 0 次｜訪客上限約 20 次）</div>
+            <div class="pop-divider"></div>
+            <button id="btnLayout" class="btn small full" type="button">切換為上下單欄</button>
+            <button id="btnReloadCrew" class="btn small full" type="button" title="略過快取，重新從試算表載入今日與明日班表">重新載入班表</button>
+          </div>
+        </details>
       </div>
     </header>
 
+    <!-- 查詢條件列（查詢後自動收合為極簡單行） -->
     <section class="card form-card" id="formCard" aria-label="查詢條件">
       <div class="form-head">
         <div class="mode-switch" role="radiogroup" aria-label="查詢方式">
@@ -65,10 +64,7 @@
           <label class="mode-opt"><input type="radio" name="queryMode" value="live"><span>即時異常</span></label>
         </div>
         <button type="button" class="form-summary" id="formSummaryBar" hidden title="點擊展開修改查詢條件"></button>
-        <div class="head-exports" id="headExports" hidden>
-          <button id="btnCopyReportHead" class="btn small" type="button" disabled title="複製精簡文字，直接貼入 LINE 群組通報">複製通報</button>
-        </div>
-        <button id="btnToggleForm" class="btn small ghost" type="button" aria-expanded="true">收合條件</button>
+        <button id="btnToggleForm" class="btn small ghost" type="button" aria-expanded="true">收合</button>
       </div>
       <div class="form-body" id="formBody">
         <div class="form-grid">
@@ -94,11 +90,11 @@
           </div>
           <label class="field field-time" data-mode="section">
             <span class="field-label">時段起（24H）</span>
-            <input type="text" id="timeFrom" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="HH:MM（例 14:00）">
+            <input type="text" id="timeFrom" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="14:00">
           </label>
           <label class="field field-time" data-mode="section">
             <span class="field-label">時段迄（24H）</span>
-            <input type="text" id="timeTo" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="請輸入 HH:MM">
+            <input type="text" id="timeTo" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="16:00">
             <span class="time-quick">
               <button type="button" class="time-qbtn" data-dur-add="60">+1時</button>
               <button type="button" class="time-qbtn" data-dur-add="120">+2時</button>
@@ -133,11 +129,11 @@
             <span class="buffer-wrap"><input type="number" id="liveMinDelay" value="1" min="1" max="120" step="1"> 分以上</span>
           </label>
           <div class="field field-live-hint" data-mode="live" hidden>
-            <span class="field-label">全線異常雷達說明</span>
-            <div class="live-hint-box">免填區間與時段，自動列出目前有誤點（TDX 即時或手動鎖定）且本段有車長在車上的列車與影響鏈。</div>
+            <span class="field-label">說明</span>
+            <div class="live-hint-box">免填區間，自動列出目前有誤點（TDX 或手動）或已處置之本段乘務列車。</div>
           </div>
           <label class="field field-buffer">
-            <span class="field-label">緩衝時間</span>
+            <span class="field-label">緩衝門檻</span>
             <span class="buffer-wrap"><input type="number" id="bufferMin" value="10" min="0" max="120" step="1"> 分</span>
           </label>
         </div>
@@ -145,102 +141,92 @@
           <button id="btnQuery" class="btn primary" type="button" disabled>查詢</button>
           <button id="btnReset" class="btn" type="button">重置</button>
           <span class="spacer"></span>
-          <button id="btnCopyReport" class="btn" type="button" disabled title="複製精簡文字，直接貼入 LINE 群組通報">複製通報</button>
-          <button id="btnCsv" class="btn" type="button" disabled>匯出 CSV</button>
-          <button id="btnPrint" class="btn" type="button" disabled>列印</button>
+          <button id="btnCsv" class="btn small ghost" type="button" disabled>匯出 CSV</button>
+          <button id="btnPrint" class="btn small ghost" type="button" disabled>列印</button>
         </div>
       </div>
       <p class="query-status" id="queryStatus" aria-live="polite"></p>
     </section>
 
+    <!-- 外段誤點預警（僅在有畫面外失接風險時出現，精簡單行） -->
     <section id="inboundAlertBox" class="inbound-alert" hidden aria-label="外段誤點傳入預警"></section>
     <div id="warnBox" class="warnbox" hidden role="alert"></div>
 
-    <section class="kpi-grid" aria-label="即時風險統計">
-      <button type="button" class="kpi-card kpi-danger kpi-primary" id="kpiMissed" data-kpi-filter="missed" title="點選只看趕不上與人車異地（需立即調度）">
-        <span class="kpi-label">趕不上（需調度）</span>
-        <b class="kpi-val" id="statMissed">–</b>
-        <span class="kpi-sub" id="statMissedSub"></span>
-      </button>
-      <button type="button" class="kpi-card kpi-warn kpi-primary" id="kpiShort" data-kpi-filter="short" title="點選切換只看緩衝不足（含趕不上）">
-        <span class="kpi-label">緩衝時間不足</span>
-        <b class="kpi-val" id="statShort">–</b>
-        <span class="kpi-sub" id="statShortSub"></span>
-      </button>
-      <button type="button" class="kpi-card kpi-neutral kpi-secondary" data-kpi-filter="all" title="顯示全部影響鏈">
-        <span class="kpi-label" id="statTrainsLabel">受影響車次</span>
-        <b class="kpi-val" id="statTrains">–</b>
-      </button>
-      <button type="button" class="kpi-card kpi-neutral kpi-secondary" data-kpi-filter="all" title="顯示全部影響鏈">
-        <span class="kpi-label">受影響車長</span>
-        <b class="kpi-val" id="statCrew">–</b>
-      </button>
-    </section>
-
-    <!-- Stage 4 漏派防線 ②：頂部常駐雙帳守恆膠囊與派令快捷列 -->
-    <section id="ledgerStrip" class="ledger-strip" hidden aria-label="雙帳連動守恆監控">
-      <div class="ledger-pills">
-        <button type="button" id="kpiLeak" class="ledger-pill is-leak" title="點擊開啟調度工作台聚焦待補缺口">🚨 漏派 0 趟</button>
-        <button type="button" id="kpiStranded" class="ledger-pill is-stranded" title="點擊檢視滯留／斷鏈車長明細">🟡 滯留／斷鏈 0 人</button>
-        <span id="ledgerActionCount" class="ledger-action-meta"></span>
+    <!-- 唯一重點狀態列（取代舊版 4 格大 KPI ＋ 雙帳條 ＋ 重複複製鈕） -->
+    <section class="focus-bar" id="focusBar" aria-label="異常總覽與輸出">
+      <div class="focus-left">
+        <button type="button" class="focus-pill pill-danger" id="kpiMissed" data-kpi-filter="missed" title="篩選待補派／趕不上／人車異地">
+          <span class="dot red" aria-hidden="true"></span>
+          <span>待處理</span>
+          <b id="statMissed">–</b>
+        </button>
+        <button type="button" class="focus-pill pill-warn" id="kpiShort" data-kpi-filter="short" title="篩選緩衝時間偏緊">
+          <span class="dot amber" aria-hidden="true"></span>
+          <span>緩衝偏緊</span>
+          <b id="statShort">–</b>
+        </button>
+        <span class="focus-meta">
+          <b id="statTrains">–</b> <span id="statTrainsLabel">車次</span>
+          <span class="sep">·</span>
+          <b id="statCrew">–</b> 車長
+          <span id="statActionMeta" class="focus-action-meta"></span>
+        </span>
       </div>
-      <div class="ledger-actions">
-        <button type="button" id="btnOpenWorkbench" class="btn small">開啟調度工作台</button>
-        <button type="button" id="btnCopyOrder" class="btn small primary" title="執行總檢核後複製 LINE 調度派令">複製調度派令</button>
+      <div class="focus-right">
+        <button type="button" id="btnUndoInline" class="btn small ghost" hidden title="復原上一筆調度指派">↩ 復原</button>
+        <button type="button" id="btnCopyOrder" class="btn small primary" disabled title="執行漏派總檢核後複製 LINE 通報／派令">複製派令／通報</button>
       </div>
     </section>
 
+    <!-- 主工作區：左欄精簡車況輸入（4 欄）｜右欄待處理行動清單（直接一鍵派人） -->
     <div class="workspace" id="workspace">
       <section class="card trains-card">
         <div class="card-title-row">
-          <h2 class="card-title" id="trainCardTitle">▌車次（依進入區間時間排序）</h2>
+          <h2 class="card-title" id="trainCardTitle">車次</h2>
           <div class="bulk-tools" data-mode="section">
-            <button id="btnClearDisps" class="btn small ghost-clear" type="button" hidden title="清除所有列車的停駛／截短／折返／分拆處置">清除處置</button>
-            <button id="btnClearDelays" class="btn small ghost-clear" type="button" hidden>清除延誤</button>
-            <details class="etr-pop" id="etrPop">
-              <summary class="btn small etr-pop-btn" title="依預計搶通時間 (ETR) 與放行間隔推算各車階梯延誤">搶通推演 ▾</summary>
-              <div class="etr-pop-panel">
-                <div class="etr-pop-title">預計搶通時間 (ETR) 階梯推演</div>
-                <div class="etr-grid">
-                  <label class="field field-time">
-                    <span class="field-label">預計搶通 (24H)</span>
-                    <input type="text" id="etrTime" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="例 15:00">
-                  </label>
-                  <label class="field">
-                    <span class="field-label">放行間隔（分）</span>
-                    <input type="number" id="etrHeadway" min="1" max="60" step="1" value="8">
-                  </label>
+            <button id="btnClearSim" class="btn small ghost" type="button" hidden title="清除所有延誤與列車處置">重設模擬</button>
+            <details class="sim-pop" id="simPop">
+              <summary class="btn small sim-pop-btn">批量模擬 ▾</summary>
+              <div class="pop-panel sim-panel">
+                <div class="sim-sec">
+                  <div class="sim-sec-title">預計搶通時間 (ETR) 階梯推演</div>
+                  <div class="etr-grid">
+                    <label class="field field-time">
+                      <span class="field-label">搶通時間 (24H)</span>
+                      <input type="text" id="etrTime" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="15:00">
+                    </label>
+                    <label class="field">
+                      <span class="field-label">放行間隔(分)</span>
+                      <input type="number" id="etrHeadway" min="1" max="60" step="1" value="8">
+                    </label>
+                  </div>
+                  <div class="sim-quick-row">
+                    <button type="button" class="chip-btn" data-etr-hw="5">5分</button>
+                    <button type="button" class="chip-btn" data-etr-hw="8">8分</button>
+                    <button type="button" class="chip-btn" data-etr-hw="10">10分</button>
+                    <label class="inline-check"><input type="checkbox" id="etrPerDir"> 雙線分向</label>
+                  </div>
+                  <div id="etrPreview" class="sim-preview">輸入搶通時間以預覽階梯延誤。</div>
+                  <div class="sim-act-row">
+                    <button id="btnApplyEtr" class="btn primary small" type="button">套用 ETR</button>
+                    <span id="etrMsg" class="sim-msg" aria-live="polite"></span>
+                  </div>
                 </div>
-                <div class="etr-hw-presets">
-                  <button type="button" class="etr-hw-btn" data-etr-hw="5">5分</button>
-                  <button type="button" class="etr-hw-btn" data-etr-hw="8">8分</button>
-                  <button type="button" class="etr-hw-btn" data-etr-hw="10">10分</button>
-                </div>
-                <label class="etr-check">
-                  <input type="checkbox" id="etrPerDir">
-                  <span>雙向分別放行（雙線通車）</span>
-                </label>
-                <div id="etrPreview" class="etr-preview">請輸入預計搶通時間以預覽階梯延誤。</div>
-                <div class="etr-actions">
-                  <button id="btnApplyEtr" class="btn primary small" type="button">套用階梯延誤</button>
-                  <span id="etrMsg" class="etr-msg" aria-live="polite"></span>
-                </div>
-              </div>
-            </details>
-            <details class="bulk-pop">
-              <summary class="btn small bulk-pop-btn">批次延誤 ▾</summary>
-              <div class="bulk-pop-panel">
-                <div class="bulk-presets" aria-label="快速全部延誤">
-                  <button type="button" class="pbtn" data-bulk-set="15">全+15</button>
-                  <button type="button" class="pbtn" data-bulk-set="30">全+30</button>
-                  <button type="button" class="pbtn" data-bulk-set="60">全+60</button>
-                  <button type="button" class="pbtn" data-bulk-set="90">全+90</button>
-                </div>
-                <div class="bulk-custom">
-                  <span class="bulk-label">自訂全＋</span>
-                  <input type="number" id="bulkDelay" min="0" max="600" step="1" value="10">
-                  <span class="bulk-unit">分</span>
-                  <button id="btnApplyAll" class="btn small" type="button">套用</button>
+                <div class="pop-divider"></div>
+                <div class="sim-sec">
+                  <div class="sim-sec-title">統一延誤（全部受篩車次）</div>
+                  <div class="sim-quick-row">
+                    <button type="button" class="chip-btn pbtn" data-bulk-set="15">全+15</button>
+                    <button type="button" class="chip-btn pbtn" data-bulk-set="30">全+30</button>
+                    <button type="button" class="chip-btn pbtn" data-bulk-set="60">全+60</button>
+                    <button type="button" class="chip-btn pbtn" data-bulk-set="90">全+90</button>
+                  </div>
+                  <div class="bulk-custom">
+                    <span>自訂＋</span>
+                    <input type="number" id="bulkDelay" min="0" max="600" step="1" value="10">
+                    <span>分</span>
+                    <button id="btnApplyAll" class="btn small" type="button">套用</button>
+                  </div>
                 </div>
               </div>
             </details>
@@ -251,11 +237,11 @@
           <table class="grid" id="trainTable">
             <thead id="trainHead">
               <tr>
-                <th>車次</th><th>行駛區間</th><th>進入／離開</th><th>延誤（分）</th><th>車長</th><th>影響狀態</th>
+                <th>車次</th><th>區間／時間</th><th>延誤(分)</th><th>車長</th>
               </tr>
             </thead>
             <tbody id="trainBody">
-              <tr class="placeholder"><td colspan="6">請設定條件後按「查詢」。</td></tr>
+              <tr class="placeholder"><td colspan="4">請設定條件後按「查詢」。</td></tr>
             </tbody>
           </table>
         </div>
@@ -263,15 +249,16 @@
 
       <section class="card chain-card">
         <div class="card-title-row">
-          <h2 class="card-title" id="chainCardTitle">▌影響鏈（依風險置頂）</h2>
-          <div class="chain-filters" id="chainFilters" role="tablist" aria-label="影響鏈篩選">
-            <button type="button" class="fbtn active" data-filter="all">全部</button>
-            <button type="button" class="fbtn" data-filter="missed">趕不上</button>
-            <button type="button" class="fbtn" data-filter="short">不足</button>
-            <button type="button" class="fbtn" data-filter="manual">需確認</button>
+          <h2 class="card-title" id="chainCardTitle">待處理與調度</h2>
+          <div class="chain-filters" id="chainFilters" role="tablist" aria-label="篩選">
+            <button type="button" class="fbtn active" data-filter="all">異常</button>
+            <button type="button" class="fbtn" data-filter="missed">待補派</button>
+            <button type="button" class="fbtn" data-filter="short">偏緊</button>
             <button type="button" class="fbtn" data-filter="unnotified">未通知</button>
           </div>
         </div>
+        <!-- 漏派防線 ③：骨牌效應新缺口提醒 -->
+        <div id="dominoAlert" class="domino-alert" hidden role="alert"></div>
         <div id="chainBox">
           <p class="placeholder">請設定條件後按「查詢」。</p>
         </div>
@@ -279,14 +266,14 @@
     </div>
 
     <footer class="foot">
-      延誤情境、通知狀態與手動待機名單只存在此瀏覽器的 localStorage，不會上傳；查詢結果供通報參考，發車判斷以行車系統為準。
+      延誤模擬、調度紀錄與待機名單僅存於此瀏覽器 localStorage，不會上傳；發車判斷以行車系統為準。
     </footer>
   </div>
 
   <!-- 側邊抽屜遮罩 -->
   <div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
 
-  <!-- Stage 2：車長全天勤務抽屜（報到→全天多跳車次與中場休息→收班＋隔日首班） -->
+  <!-- 車長全天勤務抽屜（點車長姓名滑出，含隔日首班） -->
   <aside id="crewDrawer" class="drawer" hidden aria-label="車長全天勤務明細">
     <div class="drawer-head">
       <div>
@@ -298,23 +285,23 @@
     <div class="drawer-body" id="crewDrawerBody"></div>
   </aside>
 
-  <!-- Stage 2：車站即時可用人力與「待機」人員管理抽屜（嚴格排除日管／日內） -->
-  <aside id="resourceDrawer" class="drawer" hidden aria-label="車站可用人力與待機管理">
+  <!-- 待機名單與各站空檔車長抽屜（嚴格排除日管／日內／機班） -->
+  <aside id="resourceDrawer" class="drawer" hidden aria-label="待機名單與各站可用人力">
     <div class="drawer-head">
       <div>
-        <h3 class="drawer-title">車站可用人力與待機管理</h3>
-        <p class="drawer-sub">含待機人員（不含日管／日內）與各站中場非值乘車長</p>
+        <h3 class="drawer-title">待機名單與各站空檔</h3>
+        <p class="drawer-sub">已排除內勤（日管／日內）與機班</p>
       </div>
       <button type="button" class="drawer-close" id="btnCloseResDrawer" aria-label="關閉">✕</button>
     </div>
     <div class="drawer-body">
       <div class="res-filter">
         <label class="field">
-          <span class="field-label">查詢車站（留空看全站）</span>
+          <span class="field-label">車站（留空看全站）</span>
           <input id="resStation" type="text" autocomplete="off" placeholder="例：彰化、嘉義" list="standbyStationList">
         </label>
         <label class="field field-time">
-          <span class="field-label">查詢時間（24H）</span>
+          <span class="field-label">時間（24H）</span>
           <input id="resTime" type="text" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="HH:MM">
         </label>
       </div>
@@ -323,7 +310,7 @@
         <div id="resStandbyList" class="res-list"></div>
       </section>
       <section class="res-sec">
-        <h4 class="res-sec-title">中場非值乘（休息中） <span class="res-count" id="resRestCount">0</span></h4>
+        <h4 class="res-sec-title">中場非值乘空檔 <span class="res-count" id="resRestCount">0</span></h4>
         <div id="resRestList" class="res-list"></div>
       </section>
       <section class="res-sec res-add-box">
@@ -347,7 +334,7 @@
           </label>
           <label class="field res-note-field">
             <span class="field-label">備註（選填）</span>
-            <input id="standbyNote" type="text" autocomplete="off" placeholder="例：支援南段、已電話聯繫">
+            <input id="standbyNote" type="text" autocomplete="off" placeholder="例：支援南段">
           </label>
         </div>
         <div class="res-add-actions">
@@ -360,56 +347,45 @@
     </div>
   </aside>
 
-  <!-- Stage 3：單車處置模擬抽屜（全停／區間截短／折返改開回頭車／南北分拆特開） -->
-  <aside id="dispDrawer" class="drawer" hidden aria-label="單車處置模擬">
+  <!-- 單車處置抽屜（精簡 3 句現場語言：整班停駛／截短折返／南北分拆特開） -->
+  <aside id="dispDrawer" class="drawer" hidden aria-label="單車處置">
     <div class="drawer-head">
       <div>
-        <h3 class="drawer-title" id="dispDrawerTitle">列車處置模擬</h3>
+        <h3 class="drawer-title" id="dispDrawerTitle">車次處置</h3>
         <p class="drawer-sub" id="dispDrawerSub"></p>
       </div>
       <button type="button" class="drawer-close" id="btnCloseDispDrawer" aria-label="關閉">✕</button>
     </div>
     <div class="drawer-body">
-      <div class="disp-modes" role="radiogroup" aria-label="處置類型">
-        <label class="disp-mode-opt"><input type="radio" name="dispType" value="delay" checked><span>正常開行（單純延誤）</span></label>
-        <label class="disp-mode-opt"><input type="radio" name="dispType" value="cancel"><span>停駛／區間截短</span></label>
-        <label class="disp-mode-opt"><input type="radio" name="dispType" value="turnback"><span>折返改開回頭車</span></label>
-        <label class="disp-mode-opt"><input type="radio" name="dispType" value="split"><span>南北分拆特開</span></label>
+      <div class="disp-modes" role="radiogroup" aria-label="處置方式">
+        <label class="disp-mode-opt"><input type="radio" name="dispMode" value="normal" checked><span>正常開行</span></label>
+        <label class="disp-mode-opt"><input type="radio" name="dispMode" value="cancel"><span>整班停駛</span></label>
+        <label class="disp-mode-opt"><input type="radio" name="dispMode" value="cut"><span>截短／折返</span></label>
+        <label class="disp-mode-opt"><input type="radio" name="dispMode" value="split"><span>南北分拆特開</span></label>
       </div>
 
-      <section id="dispSecCancel" class="disp-sec" hidden>
-        <div class="disp-radio-row">
-          <label class="disp-inline-opt"><input type="radio" name="dispCancelScope" value="full" checked><span>全線停駛（免值乘）</span></label>
-          <label class="disp-inline-opt"><input type="radio" name="dispCancelScope" value="partial"><span>區間截短</span></label>
-        </div>
-        <div id="dispCancelPartialFields" class="disp-sub-fields" hidden>
-          <label class="field">
-            <span class="field-label">截短站</span>
-            <input type="text" id="dispCancelStation" autocomplete="off" placeholder="輸入或選擇車站" list="dispStationList">
-          </label>
-          <div class="disp-radio-row">
-            <label class="disp-inline-opt"><input type="radio" name="dispKeepSide" value="before" checked><span>行駛至此站止（該站後停駛）</span></label>
-            <label class="disp-inline-opt"><input type="radio" name="dispKeepSide" value="after"><span>改由此站始發（該站前停駛）</span></label>
-          </div>
-        </div>
-      </section>
-
-      <section id="dispSecTurnback" class="disp-sec" hidden>
+      <section id="dispSecCut" class="disp-sec" hidden>
         <div class="disp-grid-2">
           <label class="field">
-            <span class="field-label">折返站</span>
-            <input type="text" id="dispTurnStation" autocomplete="off" placeholder="例：員林、新營" list="dispStationList">
+            <span class="field-label">截短／折返站</span>
+            <input type="text" id="dispCutStation" autocomplete="off" placeholder="例：員林、新營" list="dispStationList">
           </label>
           <label class="field">
-            <span class="field-label">對向回頭車次</span>
-            <input type="text" id="dispReturnTrain" autocomplete="off" placeholder="例：102、115" list="dispReturnTrainList">
-          </label>
-          <label class="field">
-            <span class="field-label">折返整備時間（分）</span>
-            <input type="number" id="dispPrepMin" min="0" max="180" step="1" value="15">
+            <span class="field-label">原車改開回頭車（選填）</span>
+            <input type="text" id="dispReturnTrain" autocomplete="off" placeholder="留空＝單純截短" list="dispReturnTrainList">
           </label>
         </div>
-        <div id="dispTurnPreview" class="disp-preview-box"></div>
+        <div class="disp-row-inline">
+          <label class="field disp-prep-field" id="dispPrepWrap" hidden>
+            <span class="field-label">折返整備（分）</span>
+            <input type="number" id="dispPrepMin" min="0" max="180" step="1" value="15">
+          </label>
+          <label class="inline-check" id="dispStartFromWrap">
+            <input type="checkbox" id="dispStartFrom">
+            <span>改由此站始發（前段停駛）</span>
+          </label>
+        </div>
+        <div id="dispCutPreview" class="disp-preview-box"></div>
       </section>
 
       <section id="dispSecSplit" class="disp-sec" hidden>
@@ -418,24 +394,24 @@
           <input type="text" id="dispSplitStation" autocomplete="off" placeholder="例：彰化、嘉義" list="dispStationList">
         </label>
         <div class="disp-radio-row">
-          <label class="disp-inline-opt"><input type="radio" name="dispSpecialSide" value="north" checked><span>北段特開（此站以北準點 +0）</span></label>
-          <label class="disp-inline-opt"><input type="radio" name="dispSpecialSide" value="south"><span>南段特開（此站以南準點 +0）</span></label>
+          <label class="disp-inline-opt"><input type="radio" name="dispSpecialSide" value="north" checked><span>北段準點特開（+0）</span></label>
+          <label class="disp-inline-opt"><input type="radio" name="dispSpecialSide" value="south"><span>南段準點特開（+0）</span></label>
         </div>
-        <div class="disp-radio-row">
-          <label class="disp-inline-opt"><input type="radio" name="dispOtherAction" value="delay" checked><span>事故側照常延誤</span></label>
-          <label class="disp-inline-opt"><input type="radio" name="dispOtherAction" value="cancel"><span>事故側停駛（免值乘）</span></label>
-        </div>
+        <label class="inline-check">
+          <input type="checkbox" id="dispOtherCancel">
+          <span>事故側改為停駛（免值乘）</span>
+        </label>
         <div id="dispSplitPreview" class="disp-preview-box"></div>
       </section>
 
       <label class="field disp-note-wrap">
-        <span class="field-label">處置備註（選填）</span>
-        <input type="text" id="dispNote" autocomplete="off" placeholder="例：預備編組特開、電車線搶修">
+        <span class="field-label">備註（選填）</span>
+        <input type="text" id="dispNote" autocomplete="off" placeholder="例：預備編組特開">
       </label>
 
       <div class="disp-actions">
-        <button id="btnSaveDisp" class="btn primary small" type="button">套用處置</button>
-        <button id="btnClearDisp" class="btn small" type="button">恢復正常</button>
+        <button id="btnSaveDisp" class="btn primary small" type="button">套用</button>
+        <button id="btnClearDisp" class="btn small ghost" type="button">恢復正常</button>
         <span id="dispMsg" class="res-msg" aria-live="polite"></span>
       </div>
       <datalist id="dispStationList"></datalist>
@@ -443,60 +419,18 @@
     </div>
   </aside>
 
-  <!-- Stage 4：車長調度工作台（支援拖曳＋點擊雙模式 ＋ 雙帳連動守恆 ＋ 骨牌提醒） -->
+  <!-- 漏派防線 ④：複製派令／通報前總檢核攔截視窗 -->
   <div id="modalBackdrop" class="modal-backdrop" hidden></div>
-  <section id="workbenchModal" class="wb-modal" hidden role="dialog" aria-modal="true" aria-label="車長調度工作台">
-    <div class="wb-head">
-      <div>
-        <h3 class="wb-title">車長調度工作台</h3>
-        <div class="wb-sub" id="wbSub">雙帳即時守恆：🚨 漏派 0 趟｜🟡 滯留／斷鏈 0 人</div>
-      </div>
-      <div class="wb-head-actions">
-        <button type="button" id="wbBtnUndo" class="btn small" disabled title="復原上一筆調度動作">↩ 復原</button>
-        <button type="button" id="wbBtnCopyOrder" class="btn small primary" title="執行漏派總檢核後複製 LINE 群組調度派令">複製調度派令</button>
-        <button type="button" id="btnCloseWorkbench" class="drawer-close" aria-label="關閉工作台">✕</button>
-      </div>
-    </div>
-
-    <!-- 漏派防線 ③：骨牌效應新缺口提醒橫幅 -->
-    <div id="wbDominoAlert" class="wb-domino" hidden role="alert"></div>
-
-    <div class="wb-grid">
-      <div class="wb-col wb-col-left">
-        <div class="wb-tabs" role="tablist">
-          <button type="button" class="wb-tab active" data-wb-tab="gaps">🚨 待調度缺口 <span class="wb-cnt" id="wbGapCnt">0</span></button>
-          <button type="button" class="wb-tab" data-wb-tab="stranded">🟡 滯留／斷鏈 <span class="wb-cnt" id="wbStrandedCnt">0</span></button>
-          <button type="button" class="wb-tab" data-wb-tab="log">📋 已調度 <span class="wb-cnt" id="wbLogCnt">0</span></button>
-        </div>
-        <div id="wbGapsList" class="wb-list"></div>
-        <div id="wbStrandedList" class="wb-list" hidden></div>
-        <div id="wbLogList" class="wb-list" hidden></div>
-      </div>
-
-      <div class="wb-col wb-col-right">
-        <div class="wb-pool-head">
-          <div>
-            <h4 class="wb-pool-title">可調派人力池（優先序：①折返滯留 → ②待機 → ③空檔）</h4>
-            <div class="wb-pool-sub" id="wbPoolSub">請先點選左側任一缺口，再拖曳或點擊右側人員指派。</div>
-          </div>
-          <button type="button" id="wbBtnManageStandby" class="btn small" title="開啟可用人力抽屜新增或管理待機人員">＋ 管理待機</button>
-        </div>
-        <div id="wbPoolList" class="wb-list"></div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Stage 4 漏派防線 ④：複製調度派令前總檢核攔截確認視窗 -->
   <section id="auditModal" class="audit-modal" hidden role="alertdialog" aria-modal="true" aria-label="派令總檢核確認">
     <div class="audit-head">
-      <h3 class="audit-title">⚠️ 尚有未補齊之車次漏派或人車異地</h3>
-      <button type="button" id="btnCloseAudit" class="drawer-close" aria-label="關閉">✕</button>
+      <h3 class="audit-title">尚有未補派之車次缺口</h3>
+      <button type="button" class="drawer-close" id="btnCloseAudit" aria-label="關閉">✕</button>
     </div>
-    <p class="audit-desc">總帳檢核發現下列實際開行乘務區段尚未完成補派，直接發出派令可能造成漏派開天窗：</p>
+    <p class="audit-desc">下列實際開行乘務區段尚未完成補派，直接複製可能造成漏派：</p>
     <ul id="auditLeakList" class="audit-list"></ul>
     <div class="audit-actions">
-      <button type="button" id="btnAuditBack" class="btn primary">返回工作台補齊</button>
-      <button type="button" id="btnAuditForceCopy" class="btn ghost-clear">主管確認強制複製</button>
+      <button type="button" id="btnAuditBack" class="btn primary small">返回補派</button>
+      <button type="button" id="btnAuditForceCopy" class="btn small">仍複製通報／派令</button>
     </div>
   </section>
 
